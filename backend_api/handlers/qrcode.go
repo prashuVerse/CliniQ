@@ -104,14 +104,10 @@ func GenerateQRCode(c *gin.Context) {
 
 // ScanQRCode validates a scanned QR token and grants access
 func ScanQRCode(c *gin.Context) {
-	userID := c.GetString("user_id")
-	/*if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
-		return
-	}*/
+	doctorID := c.GetString("doctor_id")
 
-	// Convert userID string to uint
-	uid, err := strconv.ParseUint(userID, 10, 32)
+	// Convert the authenticated doctor's internal database ID.
+	uid, err := strconv.ParseUint(doctorID, 10, 32)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
 		return
@@ -137,13 +133,6 @@ func ScanQRCode(c *gin.Context) {
 	// Check if token is valid
 	if !accessToken.IsValid() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Token has expired or already been used"})
-		return
-	}
-
-	// Check if doctor is trying to scan
-	var doctor models.Doctor
-	if err := db.DB.Where("user_id = ?", uid).First(&doctor).Error; err != nil {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Only doctors can scan QR codes"})
 		return
 	}
 
@@ -191,10 +180,10 @@ func ScanQRCode(c *gin.Context) {
 // GetMyAccessTokens retrieves all QR tokens for current patient
 func GetMyAccessTokens(c *gin.Context) {
 	userID := c.GetString("user_id")
-	/*if userID == "" {
+	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
 		return
-	}*/
+	}
 
 	uid, err := strconv.ParseUint(userID, 10, 32)
 	if err != nil {

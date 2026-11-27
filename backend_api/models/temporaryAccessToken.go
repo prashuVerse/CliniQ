@@ -17,6 +17,7 @@ type TemporaryAccessToken struct {
 	IsUsed      bool       `json:"is_used" gorm:"default:false"` // Whether token has been scanned
 	UsedAt      *time.Time `json:"used_at"`                      // When the token was used
 	AccessLevel string     `json:"access_level"`                 // Level of access: "BASIC", "FULL"
+	Doctor      *Doctor    `json:"doctor,omitempty" gorm:"foreignKey:DoctorID"`
 }
 
 // IsValid checks if the token is still valid (not expired and not used)

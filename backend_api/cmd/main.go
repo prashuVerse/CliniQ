@@ -86,6 +86,7 @@ func main() {
 		// Protected prescription endpoints
 		prescription := api.Group("/prescription")
 		prescription.Use(middleware.AuthMiddleware())
+		prescription.Use(middleware.PatientOnly())
 		{
 			prescription.POST("/upload", handlers.UploadPrescription)
 			prescription.GET("/list", handlers.GetPrescriptions)
@@ -96,6 +97,7 @@ func main() {
 		// Protected AI analysis endpoints
 		ai := api.Group("/ai")
 		ai.Use(middleware.AuthMiddleware())
+		ai.Use(middleware.PatientOnly())
 		{
 			ai.POST("/analyze", handlers.AnalyzePrescriptions)
 		}
@@ -104,10 +106,15 @@ func main() {
 		qr := api.Group("/qr")
 		qr.Use(middleware.AuthMiddleware())
 		{
-			qr.POST("/generate", handlers.GenerateQRCode)
-			qr.POST("/scan", handlers.ScanQRCode)
-			qr.GET("/my-tokens", handlers.GetMyAccessTokens)
-			qr.DELETE("/:id", handlers.RevokeAccessToken)
+			patientQR := qr.Group("")
+			patientQR.Use(middleware.PatientOnly())
+			patientQR.POST("/generate", handlers.GenerateQRCode)
+			patientQR.GET("/my-tokens", handlers.GetMyAccessTokens)
+			patientQR.DELETE("/:id", handlers.RevokeAccessToken)
+
+			doctorQR := qr.Group("")
+			doctorQR.Use(middleware.DoctorOnly())
+			doctorQR.POST("/scan", handlers.ScanQRCode)
 		}
 
 		// Doctor patient data endpoints

@@ -13,7 +13,6 @@ import (
 // AskRequest - Doctor requests consent from a patient
 func AskRequest(c *gin.Context) {
 	var req struct {
-		DoctorId  string `json:"doctorid" binding:"required"`
 		PatientId string `json:"patientid" binding:"required"`
 		Reason    string `json:"reason"`
 	}
@@ -25,7 +24,12 @@ func AskRequest(c *gin.Context) {
 
 	// Verify doctor exists
 	var doctor models.Doctor
-	if err := db.DB.Where("doctorid = ?", req.DoctorId).First(&doctor).Error; err != nil {
+	doctorIdentifier := c.GetString("doctorid")
+	if doctorIdentifier == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor identity missing from token"})
+		return
+	}
+	if err := db.DB.Where("doctorid = ?", doctorIdentifier).First(&doctor).Error; err != nil {
 		log.Printf("Doctor not found: %v", err)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor not found"})
 		return
@@ -42,7 +46,7 @@ func AskRequest(c *gin.Context) {
 	// Create new consent request
 	viewRequest := models.ViewRequest{
 		RequestId:   uuid.New().String(),
-		Requesterid: req.DoctorId,
+		Requesterid: doctor.Doctorid,
 		Target_id:   req.PatientId,
 		Status:      models.Pending,
 	}

@@ -68,11 +68,10 @@ func PatientLogin(c *gin.Context) {
 		return
 	}
 
-	log.Printf("JWT_SECRET for token generation: %s", jwtSecret[:10]+"...")
-
 	// Generate token
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id":    patient.ID,
+		"role":       "patient",
+		"user_id":    fmt.Sprintf("%d", patient.ID),
 		"patient_id": patient.PatientId,
 		"exp":        time.Now().Add(time.Hour * 24).Unix(),
 	})
@@ -134,7 +133,8 @@ func DoctorLogin(c *gin.Context) {
 
 	// Generate token
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"doctor_id":   doctor.ID,
+		"role":        "doctor",
+		"doctor_id":   fmt.Sprintf("%d", doctor.ID),
 		"doctorid":    doctor.Doctorid,
 		"doctor_name": doctor.DoctorName,
 		"hospital_id": doctor.HospitalId,

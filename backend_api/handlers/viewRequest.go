@@ -12,10 +12,10 @@ import (
 
 // ViewRequest - Patient views all pending consent requests
 func ViewRequest(c *gin.Context) {
-	patientId := c.Query("patientid")
+	patientId := c.GetString("patient_id")
 
 	if patientId == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "patientid is required"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Patient identity missing from token"})
 		return
 	}
 
@@ -36,7 +36,6 @@ func ViewRequest(c *gin.Context) {
 func AcceptRequest(c *gin.Context) {
 	var req struct {
 		RequestId string `json:"requestid" binding:"required"`
-		PatientId string `json:"patientid" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -45,7 +44,8 @@ func AcceptRequest(c *gin.Context) {
 	}
 
 	var viewRequest models.ViewRequest
-	if err := db.DB.Where("request_id = ? AND target_id = ?", req.RequestId, req.PatientId).First(&viewRequest).Error; err != nil {
+	patientID := c.GetString("patient_id")
+	if err := db.DB.Where("request_id = ? AND target_id = ?", req.RequestId, patientID).First(&viewRequest).Error; err != nil {
 		log.Printf("Request not found: %v", err)
 		c.JSON(http.StatusNotFound, gin.H{"error": "Consent request not found"})
 		return
@@ -83,7 +83,6 @@ func AcceptRequest(c *gin.Context) {
 func RejectRequest(c *gin.Context) {
 	var req struct {
 		RequestId string `json:"requestid" binding:"required"`
-		PatientId string `json:"patientid" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -92,7 +91,8 @@ func RejectRequest(c *gin.Context) {
 	}
 
 	var viewRequest models.ViewRequest
-	if err := db.DB.Where("request_id = ? AND target_id = ?", req.RequestId, req.PatientId).First(&viewRequest).Error; err != nil {
+	patientID := c.GetString("patient_id")
+	if err := db.DB.Where("request_id = ? AND target_id = ?", req.RequestId, patientID).First(&viewRequest).Error; err != nil {
 		log.Printf("Request not found: %v", err)
 		c.JSON(http.StatusNotFound, gin.H{"error": "Consent request not found"})
 		return

@@ -1,128 +1,134 @@
 package middleware
 
 import (
-	"log"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// AuthMiddleware validates JWT tokens
+const (
+	RolePatient = "patient"
+	RoleDoctor  = "doctor"
+)
+
+// AuthMiddleware validates a signed JWT and normalizes its identity claims.
+// The context IDs are decimal strings regardless of the JSON number encoding
+// used by older tokens.
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-
-		log.Printf("🔐 Auth check for %s %s from %s", c.Request.Method, c.Request.URL.Path, c.ClientIP())
-		log.Printf("   Authorization header present: %v (length: %d)", authHeader != "", len(authHeader))
-
-		if authHeader == "" {
-			log.Printf("❌ Missing authorization header from %s", c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
-			c.Abort()
+		parts := strings.Fields(c.GetHeader("Authorization"))
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization header"})
 			return
 		}
 
-		// Extract token from "Bearer <token>"
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 || parts[0] != "Bearer" {
-			log.Printf("Invalid authorization header format from %s", c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization header format"})
-			c.Abort()
+		secret := os.Getenv("JWT_SECRET")
+		if secret == "" {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Server configuration error"})
 			return
 		}
 
-		tokenString := parts[1]
-
-		// Get JWT secret from environment
-		jwtSecret := os.Getenv("JWT_SECRET")
-		if jwtSecret == "" {
-			log.Printf("JWT_SECRET not configured")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Server configuration error"})
-			c.Abort()
-			return
-		}
-
-		// Parse and validate token
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			// Validate signing method
+		claims := jwt.MapClaims{}
+		token, err := jwt.ParseWithClaims(parts[1], claims, func(token *jwt.Token) (interface{}, error) {
 			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, jwt.ErrSignatureInvalid
 			}
-			return []byte(jwtSecret), nil
-		})
-
-		if err != nil || !token.Valid {
-			log.Printf("Invalid token from %s: %v", c.ClientIP(), err)
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
-			c.Abort()
+			return []byte(secret), nil
+		}, jwt.WithValidMethods([]string{"HS256", "HS384", "HS512"}))
+		if err != nil || token == nil || !token.Valid {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
 			return
 		}
 
-		// Extract claims
-		claims, ok := token.Claims.(jwt.MapClaims)
+		role, ok := claims["role"].(string)
+		if !ok || (role != RolePatient && role != RoleDoctor) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token identity"})
+			return
+		}
+		identityClaim := "user_id"
+		if role == RoleDoctor {
+			identityClaim = "doctor_id"
+		}
+		identity, ok := numericIDString(claims[identityClaim])
 		if !ok {
-			log.Printf("Invalid token claims from %s", c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
-			c.Abort()
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token identity"})
 			return
 		}
 
-		// Store claims in context for downstream handlers
 		c.Set("claims", claims)
-		c.Set("user_id", claims["user_id"])
-		c.Set("doctor_id", claims["doctor_id"])
-		c.Set("abhaId", claims["abhaId"])
-		c.Set("doctorid", claims["doctorid"])
-
+		c.Set("role", role)
+		c.Set(identityClaim, identity)
+		// Keep the legacy user_id context key for handlers shared by patient-only routes.
+		if role == RolePatient {
+			c.Set("user_id", identity)
+		}
+		if role == RoleDoctor {
+			c.Set("doctor_id", identity)
+		}
+		if v, ok := claims["patient_id"].(string); ok {
+			c.Set("patient_id", v)
+		}
+		if v, ok := claims["doctorid"].(string); ok {
+			c.Set("doctorid", v)
+		}
 		c.Next()
 	}
 }
 
-// PatientOnly restricts access to patients only
-func PatientOnly() gin.HandlerFunc {
+func numericIDString(value interface{}) (string, bool) {
+	switch v := value.(type) {
+	case string:
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || n == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(n, 10), true
+	case float64:
+		if v <= 0 || v != float64(uint64(v)) {
+			return "", false
+		}
+		return strconv.FormatUint(uint64(v), 10), true
+	case json.Number:
+		n, err := strconv.ParseUint(v.String(), 10, 64)
+		if err != nil || n == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(n, 10), true
+	case uint:
+		if v == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(uint64(v), 10), true
+	case uint64:
+		if v == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(v, 10), true
+	case int:
+		if v <= 0 {
+			return "", false
+		}
+		return strconv.Itoa(v), true
+	default:
+		return "", false
+	}
+}
+
+func requireRole(role string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		claims, exists := c.Get("claims")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-			c.Abort()
+		if c.GetString("role") != role {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("Only %ss can access this endpoint", role)})
 			return
 		}
-
-		mapClaims := claims.(jwt.MapClaims)
-		// Check if it's a patient token (has abhaId field)
-		if _, ok := mapClaims["abhaId"]; !ok {
-			log.Printf("Non-patient attempting to access patient route from %s", c.ClientIP())
-			c.JSON(http.StatusForbidden, gin.H{"error": "Only patients can access this endpoint"})
-			c.Abort()
-			return
-		}
-
 		c.Next()
 	}
 }
 
-// DoctorOnly restricts access to doctors only
-func DoctorOnly() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		claims, exists := c.Get("claims")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-			c.Abort()
-			return
-		}
-
-		mapClaims := claims.(jwt.MapClaims)
-		// Check if it's a doctor token (has doctorid field)
-		if _, ok := mapClaims["doctorid"]; !ok {
-			log.Printf("Non-doctor attempting to access doctor route from %s", c.ClientIP())
-			c.JSON(http.StatusForbidden, gin.H{"error": "Only doctors can access this endpoint"})
-			c.Abort()
-			return
-		}
-
-		c.Next()
-	}
-}
+func PatientOnly() gin.HandlerFunc { return requireRole(RolePatient) }
+func DoctorOnly() gin.HandlerFunc  { return requireRole(RoleDoctor) }
