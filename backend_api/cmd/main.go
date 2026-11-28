@@ -84,6 +84,11 @@ func main() {
 		}
 
 		// Protected prescription endpoints
+		patient := api.Group("/patient")
+		patient.Use(middleware.AuthMiddleware())
+		patient.Use(middleware.PatientOnly())
+		patient.GET("/me", handlers.GetMyProfile)
+
 		prescription := api.Group("/prescription")
 		prescription.Use(middleware.AuthMiddleware())
 		prescription.Use(middleware.PatientOnly())

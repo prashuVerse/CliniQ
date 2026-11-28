@@ -3,7 +3,6 @@ package seeds
 import (
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
@@ -19,8 +18,8 @@ func SeedDatabase() {
 	// Seed Doctors
 	seedDoctors()
 
-	// Seed Prescriptions
-	seedPrescriptions()
+	// Remove legacy demo prescription rows whose file paths never existed.
+	removeUnavailableDemoPrescriptions()
 
 	fmt.Println("✅ Database seeded successfully!")
 }
@@ -143,59 +142,20 @@ func seedDoctors() {
 	}
 }
 
-func seedPrescriptions() {
-	// Seed sample prescriptions for patients
-	prescriptions := []models.Prescription{
-		{
-			UserID:      1, // Assuming first patient has ID 1
-			FileName:    "prescription_jan_2026.pdf",
-			FilePath:    "/prescriptions/prescription_jan_2026.pdf",
-			FileType:    "pdf",
-			FileSize:    256000,
-			UploadDate:  time.Now().Add(-7 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
-			Description: "Monthly prescription for diabetes management",
-		},
-		{
-			UserID:      2,
-			FileName:    "blood_test_results.txt",
-			FilePath:    "/prescriptions/blood_test_results.txt",
-			FileType:    "txt",
-			FileSize:    5120,
-			UploadDate:  time.Now().Add(-3 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
-			Description: "Recent blood test results",
-		},
-		{
-			UserID:      1,
-			FileName:    "medication_list.pdf",
-			FilePath:    "/prescriptions/medication_list.pdf",
-			FileType:    "pdf",
-			FileSize:    180000,
-			UploadDate:  time.Now().Add(-14 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
-			Description: "Current medications and dosages",
-		},
-		{
-			UserID:      3,
-			FileName:    "cardiology_report.pdf",
-			FilePath:    "/prescriptions/cardiology_report.pdf",
-			FileType:    "pdf",
-			FileSize:    320000,
-			UploadDate:  time.Now().Add(-2 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
-			Description: "Cardiac assessment report",
-		},
+func removeUnavailableDemoPrescriptions() {
+	seededNames := []string{
+		"prescription_jan_2026.pdf",
+		"blood_test_results.txt",
+		"medication_list.pdf",
+		"cardiology_report.pdf",
 	}
-
-	for _, prescription := range prescriptions {
-		// Check if prescription already exists
-		var existing models.Prescription
-		if err := db.DB.Where("file_name = ?", prescription.FileName).First(&existing).Error; err == gorm.ErrRecordNotFound {
-			if err := db.DB.Create(&prescription).Error; err != nil {
-				log.Printf("❌ Error creating prescription %s: %v", prescription.FileName, err)
-			} else {
-				log.Printf("✅ Created prescription: %s", prescription.FileName)
-			}
-		} else {
-			log.Printf("⏭️ Prescription already exists: %s", prescription.FileName)
-		}
+	result := db.DB.Where("file_name IN ? AND file_path LIKE ?", seededNames, "/prescriptions/%").Delete(&models.Prescription{})
+	if result.Error != nil {
+		log.Printf("Failed to remove legacy demo prescriptions: %v", result.Error)
+		return
+	}
+	if result.RowsAffected > 0 {
+		log.Printf("Removed %d legacy demo prescription rows with nonexistent files", result.RowsAffected)
 	}
 }
 

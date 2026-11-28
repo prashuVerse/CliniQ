@@ -43,6 +43,15 @@ export interface DoctorLoginResponse {
   };
 }
 
+export interface StoredUserInfo {
+  user_id?: string;
+  patient_id?: string;
+  patientId?: string;
+  doctor_id?: string;
+  doctorid?: string;
+  [key: string]: unknown;
+}
+
 export interface PatientData {
   name: string;
   id: string;
@@ -57,6 +66,14 @@ export interface PatientData {
   patient_id?: string;
   aadhar?: string;
   recent_visit?: string;
+}
+
+export interface PatientProfile {
+  user_id: number;
+  patient_id: string;
+  name: string;
+  phone: string;
+  abha_id: string;
 }
 
 export interface ViewRequest {
@@ -92,22 +109,15 @@ async function makeRequest<T>(
 ): Promise<ApiResponse<T>> {
   try {
     const url = `${API_BASE_URL}${endpoint}`;
-    const method = options.method || "GET";
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-
-    // Add any additional headers from options
-    if (options.headers && typeof options.headers === 'object') {
-      Object.assign(headers, options.headers);
+    const headers = new Headers(options.headers);
+    if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
     }
 
     // Add auth token if available
     const token = localStorage.getItem("authToken");
     if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-      console.log(`✅ Auth token attached to request`);
+      headers.set("Authorization", `Bearer ${token}`);
     }
 
     const response = await fetch(url, {
@@ -115,19 +125,15 @@ async function makeRequest<T>(
       headers,
     });
 
-    const data = await response.json();
-
-    console.log(`[API] Response ${method} ${endpoint} - Status: ${response.status}`);
+    const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      console.error(`[API] Error ${method} ${endpoint} - ${response.status}: ${data.error || 'Unknown error'}`);
       return {
         success: false,
         error: data.error || `Request failed with status ${response.status}`,
       };
     }
 
-    console.log(`✨ API SUCCESS: ${method} ${endpoint}`);
     return {
       success: true,
       data,
@@ -140,6 +146,10 @@ async function makeRequest<T>(
       error: errorMessage,
     };
   }
+}
+
+export async function getMyPatientProfile(): Promise<ApiResponse<PatientProfile>> {
+  return makeRequest<PatientProfile>("/patient/me");
 }
 
 export async function patientLogin(credentials: PatientCredentials): Promise<ApiResponse<PatientLoginResponse>> {
@@ -184,13 +194,22 @@ export function getAuthToken(): string | null {
   return localStorage.getItem("authToken");
 }
 
-export function saveUserInfo(userInfo: any): void {
+export function saveUserInfo(userInfo: object): void {
   localStorage.setItem("userInfo", JSON.stringify(userInfo));
 }
 
-export function getUserInfo(): any {
+export function getUserInfo(): StoredUserInfo | null {
   const info = localStorage.getItem("userInfo");
-  return info ? JSON.parse(info) : null;
+  if (!info) return null;
+
+  const parsed: unknown = JSON.parse(info);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const userInfo = parsed as Record<string, unknown>;
+  const userID = userInfo.user_id;
+  return {
+    ...userInfo,
+    ...(typeof userID === "string" || typeof userID === "number" ? { user_id: String(userID) } : {}),
+  };
 }
 
 export function clearAuth(): void {
@@ -230,21 +249,10 @@ export async function uploadPrescription(
     formData.append("description", description);
   }
 
-  const token = getAuthToken();
-  const response = await fetch(`${API_BASE_URL}/prescription/upload`, {
+  return makeRequest<UploadPrescriptionResponse>("/prescription/upload", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
     body: formData,
   });
-
-  const data = await response.json();
-  return {
-    success: response.ok,
-    data: data as UploadPrescriptionResponse,
-    error: response.ok ? undefined : (data.error || "Upload failed"),
-  };
 }
 
 export async function getPrescriptions(): Promise<ApiResponse<GetPrescriptionsResponse>> {
@@ -259,9 +267,20 @@ export async function deletePrescription(prescriptionId: number): Promise<ApiRes
   });
 }
 
-export function downloadPrescription(prescriptionId: number): string {
-  const token = getAuthToken();
-  return `${API_BASE_URL}/prescription/download/${prescriptionId}?token=${token}`;
+export async function downloadPrescription(prescriptionId: number): Promise<ApiResponse<Blob>> {
+  try {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE_URL}/prescription/download/${prescriptionId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      return { success: false, error: data.error || `Download failed with status ${response.status}` };
+    }
+    return { success: true, data: await response.blob() };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : "Download failed" };
+  }
 }
 
 // --- AI ANALYSIS ENDPOINTS ---

@@ -68,36 +68,6 @@
       "password": "password123"
     }
   ],
-  "prescriptions": [
-    {
-      "user_id": 1,
-      "file_name": "prescription_jan_2026.pdf",
-      "file_type": "pdf",
-      "file_size": 256000,
-      "description": "Monthly prescription for diabetes management"
-    },
-    {
-      "user_id": 2,
-      "file_name": "blood_test_results.txt",
-      "file_type": "txt",
-      "file_size": 5120,
-      "description": "Recent blood test results"
-    },
-    {
-      "user_id": 1,
-      "file_name": "medication_list.pdf",
-      "file_type": "pdf",
-      "file_size": 180000,
-      "description": "Current medications and dosages"
-    },
-    {
-      "user_id": 3,
-      "file_name": "cardiology_report.pdf",
-      "file_type": "pdf",
-      "file_size": 320000,
-      "description": "Cardiac assessment report"
-    }
-  ],
   "hospitals": [
     {
       "hospital_id": "HOSP-001",

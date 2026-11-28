@@ -11,7 +11,6 @@ All test data is now centralized in a single JSON file for easy management and u
 {
   "patients": [...],      // 5 test patients
   "doctors": [...],       // 5 test doctors
-  "prescriptions": [...], // 4 test prescriptions
   "hospitals": [...]      // 2 test hospitals
 }
 ```

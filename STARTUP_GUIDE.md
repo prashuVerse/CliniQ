@@ -156,11 +156,8 @@ Backend logs appear in the terminal where you ran `cliniq.exe`
 
 **Doctor Password:** `password123` (all doctors)
 
-### 4 Test Prescriptions
-- prescription_jan_2026.pdf (RAT-001)
-- blood_test_results.txt (RAT-002)
-- medication_list.pdf (RAT-001)
-- cardiology_report.pdf (RAT-003)
+### Test Prescriptions
+No medical records are preloaded. Upload PDF or TXT files while signed in as a patient.
 
 ---
 

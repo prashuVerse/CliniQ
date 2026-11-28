@@ -1,35 +1,31 @@
 "use client";
-import React, { createContext, useContext, useState, useEffect } from 'react';
-
-// --- TYPES ---
-export type MedicalRecord = {
-  id: string;
-  type: "Lab Report" | "Prescription" | "Discharge Summary";
-  date: string;
-  title: string;
-  doctor: string;
-  summary: string;
-};
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  deletePrescription,
+  getMyPatientProfile,
+  getPrescriptions,
+  type PatientProfile,
+  type Prescription,
+} from './api';
 
 export type Reminder = {
   id: string;
   medicine: string;
-  time: string; // e.g., "08:00"
-  days: string[]; // e.g., ["Mon", "Wed"]
+  time: string;
+  days: string[];
   active: boolean;
 };
 
 type AppContextType = {
-  // Patient Data
-  patientName: string;
-  records: MedicalRecord[];
-  allergies: string[];
-  conditions: string[];
-  
-  // Actions
-  addRecord: (record: MedicalRecord) => void;
-  
-  // Reminders
+  patient: PatientProfile | null;
+  profileLoading: boolean;
+  profileError: string | null;
+  refreshProfile: () => Promise<void>;
+  records: Prescription[];
+  recordsLoading: boolean;
+  recordsError: string | null;
+  refreshRecords: () => Promise<void>;
+  deleteRecord: (id: number) => Promise<boolean>;
   reminders: Reminder[];
   addReminder: (reminder: Reminder) => void;
   toggleReminder: (id: string) => void;
@@ -39,64 +35,77 @@ type AppContextType = {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  // Mock Patient Data
-  const patientName = "Rahul Deshmukh";
-  
-  const [records, setRecords] = useState<MedicalRecord[]>([
-    {
-      id: "1",
-      type: "Prescription",
-      date: "2023-11-15",
-      title: "General Consultation",
-      doctor: "Dr. A. Sharma",
-      summary: "Prescribed Metformin 500mg. BP 130/85.",
-    },
-    {
-      id: "2",
-      type: "Lab Report",
-      date: "2023-08-10",
-      title: "Quarterly Blood Panel",
-      doctor: "City Labs",
-      summary: "HbA1c: 6.8%. Lipid profile borderline high.",
+  const [patient, setPatient] = useState<PatientProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [records, setRecords] = useState<Prescription[]>([]);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [recordsError, setRecordsError] = useState<string | null>(null);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+
+  const refreshProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError(null);
+    const response = await getMyPatientProfile();
+    if (response.success && response.data) {
+      setPatient(response.data);
+    } else {
+      setPatient(null);
+      setProfileError(response.error || 'Unable to load patient profile.');
     }
-  ]);
+    setProfileLoading(false);
+  }, []);
 
-  const [allergies] = useState(["Penicillin", "Shellfish"]);
-  const [conditions] = useState(["Type 2 Diabetes", "Hypertension"]);
+  const refreshRecords = useCallback(async () => {
+    setRecordsLoading(true);
+    setRecordsError(null);
+    const response = await getPrescriptions();
+    if (response.success && response.data) {
+      setRecords(response.data.prescriptions || []);
+    } else {
+      setRecords([]);
+      setRecordsError(response.error || 'Unable to load medical records.');
+    }
+    setRecordsLoading(false);
+  }, []);
 
-  // --- REMINDER LOGIC ---
-  const [reminders, setReminders] = useState<Reminder[]>([
-    { id: "101", medicine: "Metformin", time: "09:00", days: ["Daily"], active: true },
-    { id: "102", medicine: "Vitamin D", time: "20:00", days: ["Sun"], active: true }
-  ]);
+  useEffect(() => {
+    const loadPatientDashboard = async () => {
+      await Promise.all([refreshProfile(), refreshRecords()]);
+    };
+    void loadPatientDashboard();
+  }, [refreshProfile, refreshRecords]);
 
-  const addRecord = (record: MedicalRecord) => {
-    setRecords((prev) => [record, ...prev]);
+  const deleteRecord = async (id: number) => {
+    setRecordsError(null);
+    const response = await deletePrescription(id);
+    if (!response.success) {
+      setRecordsError(response.error || 'Unable to delete medical record.');
+      return false;
+    }
+    await refreshRecords();
+    return true;
   };
 
-  const addReminder = (reminder: Reminder) => {
-    setReminders((prev) => [...prev, reminder]);
-  };
-
-  const toggleReminder = (id: string) => {
-    setReminders(prev => prev.map(r => r.id === id ? { ...r, active: !r.active } : r));
-  };
-
-  const deleteReminder = (id: string) => {
-    setReminders(prev => prev.filter(r => r.id !== id));
-  };
+  const addReminder = (reminder: Reminder) => setReminders((prev) => [...prev, reminder]);
+  const toggleReminder = (id: string) => setReminders((prev) => prev.map((r) => r.id === id ? { ...r, active: !r.active } : r));
+  const deleteReminder = (id: string) => setReminders((prev) => prev.filter((r) => r.id !== id));
 
   return (
-    <AppContext.Provider value={{ 
-      patientName, 
-      records, 
-      addRecord, 
-      allergies, 
-      conditions,
+    <AppContext.Provider value={{
+      patient,
+      profileLoading,
+      profileError,
+      refreshProfile,
+      records,
+      recordsLoading,
+      recordsError,
+      refreshRecords,
+      deleteRecord,
       reminders,
       addReminder,
       toggleReminder,
-      deleteReminder
+      deleteReminder,
     }}>
       {children}
     </AppContext.Provider>
@@ -105,6 +114,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
 export function useAppContext() {
   const context = useContext(AppContext);
-  if (!context) throw new Error("useAppContext must be used within AppProvider");
+  if (!context) throw new Error('useAppContext must be used within AppProvider');
   return context;
 }

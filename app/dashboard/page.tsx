@@ -1,15 +1,14 @@
 "use client";
-import { useState, useEffect } from "react";
-import { AppProvider, useAppContext, type MedicalRecord, type Reminder } from "../../lib/store";
+import { useRef, useState, useEffect } from "react";
+import { AppProvider, useAppContext, type Reminder } from "../../lib/store";
 import { containerVariants, itemVariants } from "../../lib/animation";
 import { 
-  Sparkles, Activity, Clock, Plus, Trash2, Bell, BellOff, 
-  User, UploadCloud, FileText, AlertTriangle, Eye, EyeOff, 
-  QrCode, X, Share2, ShieldCheck, CalendarDays, RefreshCw, CheckCircle2, File, Loader2
+  Sparkles, Activity, Clock, Plus, Trash2, Bell, BellOff,
+  User, UploadCloud, FileText, AlertTriangle,
+  QrCode, X, ShieldCheck, RefreshCw, File, Loader2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { analyzeMedicalRecords, type MedicalRecordAnalysis } from "../../lib/gemini";
-import { generateQRCode, getMyQRTokens, revokeQRToken, type QRToken } from "../../lib/api";
+import { generateQRCode, uploadPrescription } from "../../lib/api";
 
 // --- WRAPPER COMPONENT ---
 export default function DashboardPage() {
@@ -23,12 +22,16 @@ export default function DashboardPage() {
 // --- MAIN CONTENT ---
 function PatientDashboardContent() {
   const { 
-    patientName, records, addRecord, allergies, conditions, 
-    reminders, addReminder, toggleReminder, deleteReminder 
+    patient, profileLoading, profileError, refreshProfile,
+    records, recordsLoading, recordsError, refreshRecords, deleteRecord,
+    reminders, addReminder, toggleReminder, deleteReminder
   } = useAppContext();
 
   // State Management
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [showQR, setShowQR] = useState(false);
   const [newMedName, setNewMedName] = useState("");
   const [newMedTime, setNewMedTime] = useState("");
@@ -42,91 +45,46 @@ function PatientDashboardContent() {
   const [qrDuration, setQrDuration] = useState(15);
   const [qrAccessLevel, setQrAccessLevel] = useState<"BASIC" | "FULL">("FULL");
 
-  // Gemini Analysis State
-  const [showAIAnalysis, setShowAIAnalysis] = useState(false); // Controls AI Analysis Visibility
-  const [showTimeline, setShowTimeline] = useState(false); // Controls Timeline Visibility
-  const [analysisLoading, setAnalysisLoading] = useState(false);
-  const [geminiAnalysis, setGeminiAnalysis] = useState<MedicalRecordAnalysis | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const patientName = patient?.name || (profileLoading ? "Loading patient…" : "Patient account");
 
-  // Timeline Data State (Populated ONLY by AI)
-  const [timelineData, setTimelineData] = useState<MedicalRecord[]>([]);
+  const handleFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
 
-  // --- LOGIC: SIMULATE UPLOAD ---
-  const handleFileUpload = () => {
-    if (isUploading) return;
+    setUploadError(null);
+    setUploadSuccess(null);
+    const extension = file.name.toLowerCase().split(".").pop();
+    if (extension !== "pdf" && extension !== "txt") {
+      setUploadError("Only PDF and TXT files are supported.");
+      return;
+    }
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setUploadError("Choose a file between 1 byte and 10MB.");
+      return;
+    }
+
     setIsUploading(true);
-
-    setTimeout(() => {
-      // Just adding a raw file record now, NOT a detailed timeline entry yet
-      const newRecord: MedicalRecord = { 
-        id: Math.random().toString(),
-        type: "Lab Report",
-        date: new Date().toISOString().split('T')[0],
-        title: "Lab_Report_082995.pdf", // Filename style
-        doctor: "Uploaded by Patient",
-        summary: "", // Empty summary initially
-      };
-      addRecord(newRecord);
+    try {
+      const response = await uploadPrescription(file);
+      if (!response.success) {
+        setUploadError(response.error || "Upload failed. Please try again.");
+        return;
+      }
+      setUploadSuccess(`${file.name} uploaded successfully.`);
+      await refreshRecords();
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "Upload failed. Please try again.");
+    } finally {
       setIsUploading(false);
-    }, 2000);
+    }
   };
 
- // --- LOGIC: GEMINI ANALYSIS & TIMELINE GENERATION ---
-  const handleAnalyzeRecords = async () => {
-    if (records.length === 0) {
-        setAnalysisError("Please upload documents first.");
-        return;
-    }
-
-    setAnalysisLoading(true);
-    setAnalysisError(null);
-
-    try {
-      // 1. Simulate API Call processing the "Raw Files"
-      await new Promise(resolve => setTimeout(resolve, 3000));
-
-      // 2. Build timeline compatible with your UI (MedicalRecord[])
-      // The UI expects properties like .title, .doctor, .date, .summary
-      const enrichedTimeline: MedicalRecord[] = records.map((record) => ({
-        ...record,
-        // Simulate AI filling in a missing summary if it's empty
-        summary: record.summary || "AI Analysis: Clinical correlation required. Vitals indicate stable trend.", 
-      }));
-
-      // ---------------------------------------------
-      // 🛑 THE FIX: Update the state variables here
-      // ---------------------------------------------
-      setTimelineData(enrichedTimeline); 
-      setShowTimeline(true); 
-      // ---------------------------------------------
-
-      // 3. Generate summary for the Analysis Box (Optional, for the JSON view)
-      const recordSummary = `Patient has ${records.length} medical record(s) on file.`;
-
-      // 4. Mock AI Response
-      const demoAnalysis = {
-        summary: recordSummary,
-        chronic_conditions: conditions.length > 0 ? conditions : ["Not specified"],
-        surgeries: [],
-        risk_flags: [],
-        timeline: [], // This is for the internal analysis object
-        allergies: allergies.length > 0 ? allergies : ["None documented"],
-        recent_hospitalizations: 0,
-        duplicates_detected: [],
-        warnings: [],
-        explanation: `Analysis based on ${records.length} uploaded medical record(s).`
-      };
-      
-      setGeminiAnalysis(demoAnalysis);
-      if (!showAIAnalysis) setShowAIAnalysis(true);
-
-    } catch (err) {
-      console.error(err);
-      setAnalysisError("Unable to analyze records at this moment.");
-    } finally {
-      setAnalysisLoading(false);
-    }
+  const handleDeleteRecord = async (id: number) => {
+    if (!window.confirm("Delete this medical record?")) return;
+    setUploadError(null);
+    setUploadSuccess(null);
+    if (await deleteRecord(id)) setUploadSuccess("Medical record deleted.");
   };
 
   // --- LOGIC: ADD REMINDER ---
@@ -217,7 +175,7 @@ function PatientDashboardContent() {
 
            <div className="text-right hidden md:block">
               <p className="text-sm font-bold text-slate-900">{patientName}</p>
-              <p className="text-xs text-slate-500 font-mono">ID: Patient-9921</p>
+              <p className="text-xs text-slate-500 font-mono">ID: {patient?.patient_id || (profileLoading ? "Loading…" : "Unavailable")}</p>
            </div>
            <div className="h-10 w-10 bg-gradient-to-br from-blue-100 to-slate-100 rounded-full flex items-center justify-center text-blue-700 font-bold border border-white shadow-sm ring-1 ring-slate-100">
               {patientName.charAt(0)}
@@ -357,10 +315,23 @@ function PatientDashboardContent() {
                 <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                   <UploadCloud className="text-blue-600" size={20} /> Upload Records
                 </h2>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,application/pdf,text/plain"
+                  className="hidden"
+                  onChange={handleFileSelected}
+                  disabled={isUploading}
+                />
                 <motion.div 
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={!isUploading ? handleFileUpload : undefined}
+                  onClick={!isUploading ? () => fileInputRef.current?.click() : undefined}
+                  role="button"
+                  tabIndex={isUploading ? -1 : 0}
+                  onKeyDown={(event) => {
+                    if (!isUploading && (event.key === "Enter" || event.key === " ")) fileInputRef.current?.click();
+                  }}
                   className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-300 relative overflow-hidden ${isUploading ? 'bg-blue-50/50 border-blue-400' : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'}`}
                 >
                   <AnimatePresence mode="wait">
@@ -372,19 +343,21 @@ function PatientDashboardContent() {
                            <Sparkles className="absolute inset-0 m-auto text-blue-600 animate-pulse" size={16} />
                         </div>
                         <div>
-                          <p className="text-sm font-bold text-slate-800">Securely Recording...</p>
-                          <p className="text-xs text-blue-600 font-medium">Encrypting File</p>
+                          <p className="text-sm font-bold text-slate-800">Uploading record…</p>
+                          <p className="text-xs text-blue-600 font-medium">Saving to your account</p>
                         </div>
                       </motion.div>
                     ) : (
                       <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                         <div className="bg-blue-100/50 p-4 rounded-full inline-block mb-3 group-hover:bg-blue-100 transition-colors"><FileText className="h-6 w-6 text-blue-600" /></div>
-                        <p className="text-sm font-bold text-slate-700">Select PDF / Image</p>
-                        <p className="text-xs text-slate-500 mt-1">Smart Scan Enabled</p>
+                        <p className="text-sm font-bold text-slate-700">Select PDF / TXT</p>
+                        <p className="text-xs text-slate-500 mt-1">Maximum file size: 10MB</p>
                       </motion.div>
                     )}
                   </AnimatePresence>
                 </motion.div>
+                {uploadError && <p role="alert" className="mt-3 text-sm text-red-600">{uploadError}</p>}
+                {uploadSuccess && <p role="status" className="mt-3 text-sm text-green-700">{uploadSuccess}</p>}
               </div>
           </div>
 
@@ -394,19 +367,33 @@ function PatientDashboardContent() {
               <FileText size={14} /> Recorded Documents
             </h2>
             <div className="space-y-2">
-               {records.length === 0 ? (
+               {recordsLoading ? (
+                 <p className="text-sm text-slate-400">Loading your documents…</p>
+               ) : recordsError ? (
+                 <div className="text-sm text-red-600" role="alert">
+                   <p>{recordsError}</p>
+                   <button onClick={() => void refreshRecords()} className="mt-2 underline">Try again</button>
+                 </div>
+               ) : records.length === 0 ? (
                  <p className="text-sm text-slate-400 italic">No documents uploaded yet.</p>
                ) : (
-                 records.map((rec, i) => (
-                   <div key={i} className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                 records.map((rec) => (
+                   <div key={rec.id} className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
                       <div className="bg-white p-2 rounded-lg border border-slate-100 text-blue-500">
                         <File size={16} />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-bold text-slate-700 truncate">{rec.title || "Untitled Document"}</p>
-                        <p className="text-[10px] text-slate-400">{rec.date} • {rec.type}</p>
+                        <p className="text-sm font-bold text-slate-700 truncate">{rec.file_name}</p>
+                        <p className="text-[10px] text-slate-400">{new Date(rec.upload_date).toLocaleDateString()} • {rec.file_type.toUpperCase()}</p>
                       </div>
-                      <CheckCircle2 size={16} className="text-green-500" />
+                      <button
+                        onClick={() => void handleDeleteRecord(rec.id)}
+                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                        title={`Delete ${rec.file_name}`}
+                        aria-label={`Delete ${rec.file_name}`}
+                      >
+                        <Trash2 size={16} />
+                      </button>
                    </div>
                  ))
                )}
@@ -419,132 +406,58 @@ function PatientDashboardContent() {
               <User size={14} /> Health Profile
             </h2>
             <div className="space-y-6">
+               {profileError && (
+                 <div role="alert" className="text-sm text-red-600">
+                   <p>{profileError}</p>
+                   <button onClick={() => void refreshProfile()} className="mt-2 underline">Try again</button>
+                 </div>
+               )}
                <div>
-                  <span className="text-xs font-bold text-slate-500 mb-3 block">Chronic Conditions</span>
-                  <div className="flex flex-col gap-3">
-                    {conditions.map((c, i) => (
-                      <div key={i} className="flex flex-col items-start bg-orange-50/50 p-2 rounded-xl border border-orange-100">
-                        <span className="bg-orange-100 text-orange-800 px-3 py-1 rounded-lg text-xs font-bold shadow-sm mb-1">{c}</span>
-                        <div className="flex items-center gap-1.5 ml-1 text-[10px] text-slate-400 font-medium"><CalendarDays size={10} /><span>Diagnosed: 2021</span></div>
-                      </div>
-                    ))}
-                  </div>
+                  <span className="text-xs font-bold text-slate-500 mb-3 block">Patient</span>
+                  {profileLoading ? <p className="text-sm text-slate-400">Loading profile…</p> : (
+                    <div className="space-y-1 text-sm text-slate-600">
+                      <p>{patient?.name || "Profile unavailable"}</p>
+                      {patient?.phone && <p>{patient.phone}</p>}
+                      {patient?.abha_id && <p className="text-xs text-slate-400">ABHA ID: {patient.abha_id}</p>}
+                    </div>
+                  )}
                </div>
                <div className="h-px bg-slate-100"></div>
                <div>
-                  <span className="text-xs font-bold text-slate-500 mb-3 block">Known Allergies</span>
-                  <div className="flex flex-col gap-3">
-                    {allergies.map((a, i) => (
-                      <div key={i} className="flex flex-col items-start bg-red-50/50 p-2 rounded-xl border border-red-100">
-                        <span className="bg-red-100 text-red-800 px-3 py-1 rounded-lg text-xs font-bold shadow-sm mb-1">{a}</span>
-                        <div className="flex items-center gap-1.5 ml-1 text-[10px] text-slate-400 font-medium"><CalendarDays size={10} /><span>Recorded: 2023</span></div>
-                      </div>
-                    ))}
-                  </div>
+                  <span className="text-xs font-bold text-slate-500 mb-3 block">Conditions &amp; Allergies</span>
+                  <p className="text-sm text-slate-400">Condition and allergy data are not stored in this profile.</p>
                </div>
             </div>
           </div>
         </motion.div>
 
-        {/* ================= COLUMN 2: GEMINI TIMELINE (5 Cols) ================= */}
+        {/* ================= COLUMN 2: MEDICAL TIMELINE (5 Cols) ================= */}
         <motion.div variants={itemVariants} className="lg:col-span-5 space-y-8">
-           
-           {/* AI GENERATOR CARD */}
-           <div className="bg-gradient-to-br from-purple-600 to-indigo-700 p-1 rounded-3xl shadow-xl shadow-purple-200">
-              <div className="bg-white/10 backdrop-blur-md p-6 rounded-[20px] text-white">
-                 <div className="flex items-center gap-3 mb-4">
-                    <div className="bg-white/20 p-2 rounded-lg"><Sparkles size={20} className="text-yellow-300" /></div>
-                    <div>
-                      <h2 className="text-lg font-bold">Timeline Generator</h2>
-                      <p className="text-xs text-purple-100 opacity-80">Transform {records.length} raw files into a clinical timeline</p>
-                    </div>
-                 </div>
-
-                 {analysisError && (
-                    <div className="mb-4 p-3 bg-red-500/20 border border-red-400/30 text-white text-xs rounded-xl flex items-center gap-2">
-                       <AlertTriangle size={14} /> {analysisError}
-                    </div>
-                 )}
-
-                 <button
-                    onClick={handleAnalyzeRecords}
-                    className="w-full py-3 bg-white text-purple-700 font-bold rounded-xl hover:bg-purple-50 transition-all shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                    disabled={analysisLoading || records.length === 0}
-                 >
-                    {analysisLoading ? <><span className="animate-spin">⏳</span> Processing Records...</> : showTimeline ? <><RefreshCw size={16}/> Refresh Timeline</> : "Generate Timeline"}
-                 </button>
+          <div className="bg-gradient-to-br from-purple-600 to-indigo-700 p-1 rounded-3xl shadow-xl shadow-purple-200">
+            <div className="bg-white/10 backdrop-blur-md p-6 rounded-[20px] text-white">
+              <div className="flex items-center gap-3">
+                <div className="bg-white/20 p-2 rounded-lg"><Sparkles size={20} className="text-yellow-300" /></div>
+                <div>
+                  <h2 className="text-lg font-bold">Clinical Timeline</h2>
+                  <p className="text-xs text-purple-100 opacity-80">Uploaded files are stored without clinical interpretation.</p>
+                </div>
               </div>
-           </div>
+            </div>
+          </div>
 
-           {/* TIMELINE AREA - ONLY SHOWS IF GENERATED */}
-           <div className="min-h-[400px]">
-             <div className="flex items-center justify-between mb-6">
-               <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-                  <div className="p-2 bg-blue-100 rounded-lg text-blue-600"><Activity size={20} /></div>
-                  Medical Timeline
-               </h2>
-               {showTimeline && (
-                 <span className="text-[10px] font-bold uppercase tracking-wide bg-purple-100 text-purple-700 px-2 py-1 rounded border border-purple-200 flex items-center gap-1">
-                   <Sparkles size={10} /> AI Generated
-                 </span>
-               )}
-             </div>
-
-             <div className="relative pl-8 border-l-2 border-slate-200/60 ml-3 space-y-8 pb-12">
-               <AnimatePresence mode="popLayout">
-                 {/* EMPTY STATE */}
-                 {!showTimeline && (
-                   <motion.div initial={{opacity:0}} animate={{opacity:1}} className="absolute top-0 left-8 right-0 p-8 border-2 border-dashed border-slate-300 rounded-2xl text-center">
-                      <div className="bg-slate-100 p-4 rounded-full inline-block mb-3"><Sparkles className="text-slate-400" /></div>
-                      <h3 className="font-bold text-slate-600">Timeline Empty</h3>
-                      <p className="text-sm text-slate-400 mt-1">Upload documents and click "Generate Timeline" to visualize your medical history.</p>
-                   </motion.div>
-                 )}
-
-                 {/* GENERATED TIMELINE CARDS */}
-                 {showTimeline && timelineData.map((record) => (
-                   <motion.div 
-                     layout
-                     key={record.id}
-                     initial={{ opacity: 0, x: -20, scale: 0.9 }}
-                     animate={{ opacity: 1, x: 0, scale: 1 }}
-                     transition={{ duration: 0.5 }}
-                     className="relative group"
-                   >
-                     <div className="absolute -left-[39px] top-4 h-5 w-5 rounded-full border-[3px] border-slate-50 bg-blue-500 shadow-sm z-10 group-hover:scale-125 transition-transform duration-300"></div>
-                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-lg hover:shadow-slate-200/50 hover:-translate-y-1 transition-all duration-300">
-                        <div className="flex justify-between items-start mb-3">
-                           <div>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide bg-slate-50 px-2 py-0.5 rounded-md border border-slate-100">{record.date}</span>
-                              <h3 className="font-bold text-slate-800 text-base mt-1 group-hover:text-blue-600 transition-colors">{record.title}</h3>
-                           </div>
-                           <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wide border bg-purple-50 text-purple-700 border-purple-100">
-                             AI Extracted
-                           </span>
-                        </div>
-                        
-                        {/* Summary Block */}
-                        <div className="mt-3 bg-slate-50/80 p-4 rounded-xl border border-slate-100 relative overflow-hidden group-hover:border-blue-200 transition-colors">
-                            <div className="absolute left-0 top-0 bottom-0 w-1 bg-purple-400"></div>
-                            <div className="flex gap-3">
-                              <Sparkles className="text-purple-500 shrink-0 mt-0.5" size={16} />
-                              <div>
-                                  <p className="text-[10px] uppercase font-bold text-slate-400 mb-1 tracking-wider">AI Extracted Details</p>
-                                  <p className="text-sm text-slate-700 leading-7 font-medium">{record.summary}</p>
-                              </div>
-                            </div>
-                        </div>
-                        
-                        <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
-                           <div className="h-4 w-4 rounded-full bg-slate-100 flex items-center justify-center"><User size={10} /></div>
-                           {record.doctor}
-                        </div>
-                     </div>
-                   </motion.div>
-                 ))}
-               </AnimatePresence>
-             </div>
-           </div>
+          <div className="min-h-[400px]">
+            <div className="flex items-center mb-6">
+              <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                <div className="p-2 bg-blue-100 rounded-lg text-blue-600"><Activity size={20} /></div>
+                Medical Timeline
+              </h2>
+            </div>
+            <div className="p-8 border-2 border-dashed border-slate-300 rounded-2xl text-center bg-white">
+              <div className="bg-slate-100 p-4 rounded-full inline-block mb-3"><Activity className="text-slate-400" /></div>
+              <h3 className="font-bold text-slate-600">No clinical timeline available</h3>
+              <p className="text-sm text-slate-400 mt-1">This dashboard stores source documents. It does not extract or summarize their medical contents.</p>
+            </div>
+          </div>
         </motion.div>
 
         {/* ================= COLUMN 3: MEDICINE CABINET ================= */}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 const (
@@ -21,40 +23,50 @@ const (
 	ALLOWED_TEXT  = "text/plain"
 )
 
-// UploadPrescription handles prescription file uploads
+type PrescriptionResponse struct {
+	ID          uint   `json:"id"`
+	FileName    string `json:"file_name"`
+	FileType    string `json:"file_type"`
+	FileSize    int64  `json:"file_size"`
+	UploadDate  string `json:"upload_date"`
+	Description string `json:"description"`
+}
+
+func prescriptionUploadDir() string {
+	if dir := strings.TrimSpace(os.Getenv("PRESCRIPTION_UPLOAD_DIR")); dir != "" {
+		return filepath.Clean(dir)
+	}
+	return UPLOAD_DIR
+}
+
+func authenticatedPatientID(c *gin.Context) (uint, bool) {
+	uid, err := strconv.ParseUint(c.GetString("user_id"), 10, 32)
+	if err != nil || uid == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Patient identity missing from token"})
+		return 0, false
+	}
+	return uint(uid), true
+}
+
 func UploadPrescription(c *gin.Context) {
-	// Get user ID from context (set by middleware)
-	userID := c.GetString("user_id")
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+	uid, ok := authenticatedPatientID(c)
+	if !ok {
 		return
 	}
 
-	// Convert userID string to uint
-	uid, err := strconv.ParseUint(userID, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
-		return
-	}
-
-	// Get file from request
 	file, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No file provided"})
 		return
 	}
-
-	// Validate file size
-	if file.Size > MAX_FILE_SIZE {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "File size exceeds 10MB limit"})
+	if file.Size <= 0 || file.Size > MAX_FILE_SIZE {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File size must be between 1 byte and 10MB"})
 		return
 	}
 
-	// Get file extension and validate type
-	fileExt := strings.ToLower(filepath.Ext(file.Filename))
-	var fileType string
-
-	switch fileExt {
+	ext := strings.ToLower(filepath.Ext(filepath.Base(file.Filename)))
+	fileType := ""
+	switch ext {
 	case ".pdf":
 		fileType = "pdf"
 	case ".txt":
@@ -64,40 +76,32 @@ func UploadPrescription(c *gin.Context) {
 		return
 	}
 
-	// Create uploads directory if it doesn't exist
-	if err := os.MkdirAll(UPLOAD_DIR, os.ModePerm); err != nil {
+	dir := prescriptionUploadDir()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		log.Printf("Failed to create prescription upload directory: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create upload directory"})
 		return
 	}
-
-	// Generate unique filename
-	timestamp := time.Now().Unix()
-	filename := fmt.Sprintf("%d_%d_%s", uid, timestamp, file.Filename)
-	filepath := filepath.Join(UPLOAD_DIR, filename)
-
-	// Save file
-	if err := c.SaveUploadedFile(file, filepath); err != nil {
+	storedName := uuid.NewString() + ext
+	storedPath := filepath.Join(dir, storedName)
+	if err := c.SaveUploadedFile(file, storedPath); err != nil {
+		log.Printf("Failed to save prescription file: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file"})
 		return
 	}
 
-	// Get optional description from form
-	description := c.PostForm("description")
-
-	// Create prescription record in database
 	prescription := models.Prescription{
-		UserID:      uint(uid),
-		FileName:    file.Filename,
-		FilePath:    filepath,
+		UserID:      uid,
+		FileName:    filepath.Base(file.Filename),
+		FilePath:    storedPath,
 		FileType:    fileType,
 		FileSize:    file.Size,
-		UploadDate:  time.Now().Format("2006-01-02 15:04:05"),
-		Description: description,
+		UploadDate:  time.Now().UTC().Format(time.RFC3339),
+		Description: c.PostForm("description"),
 	}
-
 	if err := db.DB.Create(&prescription).Error; err != nil {
-		// Clean up file if database save fails
-		os.Remove(filepath)
+		_ = os.Remove(storedPath)
+		log.Printf("Failed to save prescription record: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save prescription record"})
 		return
 	}
@@ -111,88 +115,79 @@ func UploadPrescription(c *gin.Context) {
 	})
 }
 
-// GetPrescriptions retrieves all prescriptions for a user
 func GetPrescriptions(c *gin.Context) {
-	userID := c.GetString("user_id")
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
-		return
-	}
-
-	uid, err := strconv.ParseUint(userID, 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+	uid, ok := authenticatedPatientID(c)
+	if !ok {
 		return
 	}
 
 	var prescriptions []models.Prescription
-	if err := db.DB.Where("user_id = ?", uint(uid)).Find(&prescriptions).Error; err != nil {
+	if err := db.DB.Where("user_id = ?", uid).Order("created_at DESC").Find(&prescriptions).Error; err != nil {
+		log.Printf("Failed to retrieve prescriptions for patient %d: %v", uid, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve prescriptions"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"prescriptions": prescriptions,
-		"total":         len(prescriptions),
-	})
+	items := make([]PrescriptionResponse, 0, len(prescriptions))
+	for _, prescription := range prescriptions {
+		items = append(items, toPrescriptionResponse(prescription))
+	}
+	c.JSON(http.StatusOK, gin.H{"prescriptions": items, "total": len(items)})
 }
 
-// DeletePrescription deletes a prescription by ID
 func DeletePrescription(c *gin.Context) {
-	userID := c.GetString("user_id")
-	prescriptionID := c.Param("id")
-
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+	uid, ok := authenticatedPatientID(c)
+	if !ok {
 		return
 	}
 
 	var prescription models.Prescription
-	if err := db.DB.Where("id = ? AND user_id = ?", prescriptionID, userID).First(&prescription).Error; err != nil {
+	if err := db.DB.Where("id = ? AND user_id = ?", c.Param("id"), uid).First(&prescription).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Prescription not found"})
 		return
 	}
-
-	// Delete file from storage
-	if err := os.Remove(prescription.FilePath); err != nil {
-		// Log error but continue with database deletion
-		fmt.Printf("Warning: Failed to delete file %s: %v\n", prescription.FilePath, err)
-	}
-
-	// Delete from database
 	if err := db.DB.Delete(&prescription).Error; err != nil {
+		log.Printf("Failed to delete prescription %d: %v", prescription.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete prescription"})
 		return
 	}
-
+	if err := os.Remove(prescription.FilePath); err != nil && !os.IsNotExist(err) {
+		// The record is deleted from the database; keep an orphaned file failure
+		// from turning a successful record deletion into an ambiguous response.
+		log.Printf("Failed to remove prescription file %s: %v", prescription.FilePath, err)
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "Prescription deleted successfully"})
 }
 
-// DownloadPrescription downloads a prescription file
 func DownloadPrescription(c *gin.Context) {
-	userID := c.GetString("user_id")
-	prescriptionID := c.Param("id")
-
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+	uid, ok := authenticatedPatientID(c)
+	if !ok {
 		return
 	}
 
 	var prescription models.Prescription
-	if err := db.DB.Where("id = ? AND user_id = ?", prescriptionID, userID).First(&prescription).Error; err != nil {
+	if err := db.DB.Where("id = ? AND user_id = ?", c.Param("id"), uid).First(&prescription).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Prescription not found"})
 		return
 	}
-
-	// Set appropriate content type
 	contentType := "application/octet-stream"
 	if prescription.FileType == "pdf" {
 		contentType = ALLOWED_PDF
 	} else if prescription.FileType == "txt" {
 		contentType = ALLOWED_TEXT
 	}
-
 	c.Header("Content-Type", contentType)
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", prescription.FileName))
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(prescription.FileName)))
 	c.File(prescription.FilePath)
+}
+
+func toPrescriptionResponse(prescription models.Prescription) PrescriptionResponse {
+	return PrescriptionResponse{
+		ID:          prescription.ID,
+		FileName:    prescription.FileName,
+		FileType:    prescription.FileType,
+		FileSize:    prescription.FileSize,
+		UploadDate:  prescription.UploadDate,
+		Description: prescription.Description,
+	}
 }

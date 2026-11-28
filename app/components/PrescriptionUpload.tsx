@@ -47,9 +47,10 @@ export default function PrescriptionUpload() {
     setError(null);
     setSuccess(null);
 
-    // Validate file type
-    if (!ALLOWED_TYPES.includes(file.type)) {
+    const extension = file.name.toLowerCase().split(".").pop();
+    if (!ALLOWED_TYPES.includes(file.type) && extension !== "pdf" && extension !== "txt") {
       setError("Only PDF and TXT files are allowed");
+      setSelectedFile(null);
       return;
     }
 
@@ -115,14 +116,20 @@ export default function PrescriptionUpload() {
     }
   };
 
-  const handleDownload = (prescriptionId: number, fileName: string) => {
-    const url = downloadPrescription(prescriptionId);
+  const handleDownload = async (prescriptionId: number, fileName: string) => {
+    const response = await downloadPrescription(prescriptionId);
+    if (!response.success || !response.data) {
+      setError(response.error || "Download failed");
+      return;
+    }
+    const url = URL.createObjectURL(response.data);
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const formatFileSize = (bytes: number) => {

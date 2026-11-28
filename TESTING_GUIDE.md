@@ -43,16 +43,9 @@ Password: password123
 
 ---
 
-## 📄 Test Prescriptions (4 Available)
+## 📄 Test Prescriptions
 
-Pre-loaded prescriptions linked to patients:
-
-| Patient | File Name | Type | Size | Description |
-|---------|-----------|------|------|-------------|
-| PAT-001 (Rahul) | prescription_jan_2026.pdf | PDF | 256 KB | Monthly prescription for diabetes |
-| PAT-002 (Priya) | blood_test_results.txt | TXT | 5 KB | Recent blood test results |
-| PAT-001 (Rahul) | medication_list.pdf | PDF | 180 KB | Current medications & dosages |
-| PAT-003 (Amit) | cardiology_report.pdf | PDF | 320 KB | Cardiac assessment report |
+No medical records are preloaded. Upload PDF or TXT files while signed in as a patient; records are stored against that patient's authenticated account.
 
 ---
 
