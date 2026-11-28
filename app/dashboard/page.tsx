@@ -8,7 +8,7 @@ import {
   QrCode, X, ShieldCheck, RefreshCw, File, Loader2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { analyzeMyRecords, generateQRCode, uploadPrescription } from "../../lib/api";
+import { analyzeMyRecords, generateQRCode, uploadPrescription, type AnalysisResponse } from "../../lib/api";
 
 // --- WRAPPER COMPONENT ---
 export default function DashboardPage() {
@@ -37,7 +37,7 @@ function PatientDashboardContent() {
   const [newMedTime, setNewMedTime] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analysis, setAnalysis] = useState<{ text: string; sources: string[] } | null>(null);
+  const [analysis, setAnalysis] = useState<AnalysisResponse | null>(null);
 
   // QR Code State
   const [qrLoading, setQrLoading] = useState(false);
@@ -106,7 +106,7 @@ function PatientDashboardContent() {
         setAnalysisError(response.error || "Unable to analyze your records. Please try again.");
         return;
       }
-      setAnalysis({ text: response.data.analysis, sources: response.data.sources || [] });
+      setAnalysis(response.data);
     } catch (error) {
       setAnalysisError(error instanceof Error ? error.message : "Unable to analyze your records. Please try again.");
     } finally {
@@ -501,10 +501,28 @@ function PatientDashboardContent() {
                 </div>
               ) : analysis ? (
                 <div className="text-left">
-                  <p className="text-sm leading-6 text-slate-700 whitespace-pre-wrap">{analysis.text}</p>
+                  <p className="text-sm leading-6 text-slate-700">{analysis.analysis.overview}</p>
+                  {analysis.analysis.events.length === 0 ? (
+                    <p className="mt-5 text-sm text-slate-500">No dated events could be reliably identified in these records.</p>
+                  ) : (
+                    <ol className="relative mt-6 space-y-6 border-l-2 border-indigo-100 pl-6">
+                      {analysis.analysis.events.map((event, index) => (
+                        <li key={`${event.date || "undated"}-${event.title}-${index}`} className="relative">
+                          <span className="absolute -left-[31px] top-1 h-3 w-3 rounded-full border-2 border-white bg-indigo-500 ring-2 ring-indigo-100" />
+                          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{event.date || "Date not stated"}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <h3 className="font-bold text-slate-800">{event.title}</h3>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">{event.type}</span>
+                          </div>
+                          <p className="mt-1 text-sm leading-6 text-slate-600">{event.summary}</p>
+                          <p className="mt-2 text-xs text-slate-400">Source: {event.sources.join(", ")}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                   {analysis.sources.length > 0 && (
-                    <p className="mt-5 border-t border-slate-100 pt-3 text-xs text-slate-500">
-                      Source records: {analysis.sources.join(", ")}
+                    <p className="mt-6 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                      Analyzed records: {analysis.sources.join(", ")}
                     </p>
                   )}
                 </div>

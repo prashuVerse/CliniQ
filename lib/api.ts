@@ -289,7 +289,16 @@ export async function downloadPrescription(prescriptionId: number): Promise<ApiR
 // --- AI ANALYSIS ENDPOINTS ---
 
 export interface AnalysisResponse {
-  analysis: string;
+  analysis: {
+    overview: string;
+    events: Array<{
+      date: string | null;
+      title: string;
+      type: string;
+      summary: string;
+      sources: string[];
+    }>;
+  };
   sources: string[];
 }
 

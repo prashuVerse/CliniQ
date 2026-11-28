@@ -33,6 +33,9 @@ func TestBuildGeminiRequestUsesPersistedRecordContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if request.GenerationConfig.ResponseMIMEType != "application/json" {
+		t.Fatalf("response MIME type = %q, want application/json", request.GenerationConfig.ResponseMIMEType)
+	}
 	if len(sources) != 2 || sources[0] != "lab.txt" || sources[1] != "scan.pdf" {
 		t.Fatalf("sources = %#v", sources)
 	}
@@ -85,6 +88,30 @@ func TestPerformGeminiRequestSendsKeyAndParsesText(t *testing.T) {
 	}
 	if got != "Summary from source." {
 		t.Fatalf("analysis = %q", got)
+	}
+}
+
+func TestParseGeminiAnalysisBuildsTimelineAndValidatesSources(t *testing.T) {
+	date := "2025-02-14"
+	analysis, err := parseGeminiAnalysis(`{"overview":"The sources document a visit and a lab report.","events":[{"date":"2025-02-14","title":"Outpatient visit","type":"visit","summary":"A routine follow-up is documented.","sources":["visit.txt"]},{"date":null,"title":"Lab report","type":"lab","summary":"A basic metabolic panel is included.","sources":["lab.pdf"]}]}`, []string{"visit.txt", "lab.pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.Overview == "" || len(analysis.Events) != 2 {
+		t.Fatalf("parsed analysis = %#v", analysis)
+	}
+	if analysis.Events[0].Date == nil || *analysis.Events[0].Date != date {
+		t.Fatalf("event date = %#v", analysis.Events[0].Date)
+	}
+	if analysis.Events[1].Date != nil || analysis.Events[1].Sources[0] != "lab.pdf" {
+		t.Fatalf("undated event = %#v", analysis.Events[1])
+	}
+}
+
+func TestParseGeminiAnalysisRejectsUnknownSource(t *testing.T) {
+	_, err := parseGeminiAnalysis(`{"overview":"Summary.","events":[{"date":null,"title":"Visit","type":"visit","summary":"A visit is documented.","sources":["invented.pdf"]}]}`, []string{"actual.pdf"})
+	if err == nil || !strings.Contains(err.Error(), "unknown source") {
+		t.Fatalf("expected unknown-source error, got %v", err)
 	}
 }
 
