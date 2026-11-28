@@ -213,7 +213,7 @@ CORS Security
 
 ### Prerequisites
 
-- **Node.js** 18+ and npm
+- **Node.js** 20.9+ and npm
 - **Go** 1.24+
 - **PostgreSQL** 14+
 
@@ -352,7 +352,7 @@ curl http://localhost:8080/health
 - [x] Consent-Based Access Control
 - [x] AI-Powered Analysis (Gemini)
 - [x] Time-Limited Temporary Access
-- [ ] ABHA Integration (Ayushman Bharat)
+- [x] Basic ABHA ID support (stored and displayed; external Ayushman Bharat integration remains pending)
 - [ ] Blockchain-Based Audit Trail
 - [ ] Multi-Language Support (Hindi, Marathi)
 - [ ] Mobile App (React Native)
