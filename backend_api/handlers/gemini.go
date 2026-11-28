@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -46,6 +47,14 @@ type geminiResponse struct {
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
+}
+
+type geminiStatusError struct {
+	statusCode int
+}
+
+func (e *geminiStatusError) Error() string {
+	return fmt.Sprintf("Gemini returned HTTP %d", e.statusCode)
 }
 
 // AnalyzePrescriptions analyzes only files persisted for the authenticated patient.
@@ -153,20 +162,35 @@ func callGeminiAPI(request geminiRequest) (string, error) {
 		return "", fmt.Errorf("GEMINI_API_KEY environment variable is not set")
 	}
 
-	model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
-	if model == "" {
-		model = "gemini-3.8-flash"
+	primaryModel := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+	if primaryModel == "" {
+		primaryModel = "gemini-3.8-flash"
 	}
-	endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", url.PathEscape(model))
-	parsedURL, err := url.Parse(endpoint)
-	if err != nil {
-		return "", fmt.Errorf("invalid Gemini endpoint: %w", err)
+	fallbackModel := strings.TrimSpace(os.Getenv("GEMINI_FALLBACK_MODEL"))
+	if fallbackModel == "" {
+		fallbackModel = "gemini-3.6-flash"
+	} else if strings.EqualFold(fallbackModel, "none") {
+		fallbackModel = ""
 	}
-	query := parsedURL.Query()
-	query.Set("key", apiKey)
-	parsedURL.RawQuery = query.Encode()
+	client := &http.Client{Timeout: 90 * time.Second}
+	return callGeminiWithFallback(primaryModel, fallbackModel, func(model string) (string, error) {
+		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", url.PathEscape(model))
+		parsedURL, err := url.Parse(endpoint)
+		if err != nil {
+			return "", fmt.Errorf("invalid Gemini endpoint: %w", err)
+		}
+		return performGeminiRequest(client, parsedURL, apiKey, request)
+	})
+}
 
-	return performGeminiRequest(&http.Client{Timeout: 90 * time.Second}, parsedURL, apiKey, request)
+func callGeminiWithFallback(primaryModel, fallbackModel string, call func(model string) (string, error)) (string, error) {
+	analysis, err := call(primaryModel)
+	var statusErr *geminiStatusError
+	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusServiceUnavailable || fallbackModel == "" || fallbackModel == primaryModel {
+		return analysis, err
+	}
+	log.Printf("Gemini primary model %s returned HTTP 503; trying fallback model %s", primaryModel, fallbackModel)
+	return call(fallbackModel)
 }
 
 func performGeminiRequest(client *http.Client, target *url.URL, apiKey string, request geminiRequest) (string, error) {
@@ -189,7 +213,7 @@ func performGeminiRequest(client *http.Client, target *url.URL, apiKey string, r
 		return "", fmt.Errorf("failed to read Gemini response: %w", err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("Gemini returned HTTP %d", resp.StatusCode)
+		return "", &geminiStatusError{statusCode: resp.StatusCode}
 	}
 
 	var result geminiResponse

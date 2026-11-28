@@ -87,3 +87,37 @@ func TestPerformGeminiRequestSendsKeyAndParsesText(t *testing.T) {
 		t.Fatalf("analysis = %q", got)
 	}
 }
+
+func TestCallGeminiWithFallbackAfterServiceUnavailable(t *testing.T) {
+	var models []string
+	got, err := callGeminiWithFallback("primary-model", "fallback-model", func(model string) (string, error) {
+		models = append(models, model)
+		if model == "primary-model" {
+			return "", &geminiStatusError{statusCode: http.StatusServiceUnavailable}
+		}
+		return "Fallback summary", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Fallback summary" {
+		t.Fatalf("analysis = %q", got)
+	}
+	if len(models) != 2 || models[0] != "primary-model" || models[1] != "fallback-model" {
+		t.Fatalf("models called = %#v", models)
+	}
+}
+
+func TestCallGeminiWithFallbackDoesNotFallbackOnOtherErrors(t *testing.T) {
+	calls := 0
+	_, err := callGeminiWithFallback("primary-model", "fallback-model", func(string) (string, error) {
+		calls++
+		return "", &geminiStatusError{statusCode: http.StatusTooManyRequests}
+	})
+	if err == nil {
+		t.Fatal("expected primary-model error")
+	}
+	if calls != 1 {
+		t.Fatalf("model calls = %d, want 1", calls)
+	}
+}
