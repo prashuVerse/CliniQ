@@ -1,4 +1,7 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
+const DEFAULT_API_BASE_URL = process.env.NODE_ENV === "production"
+  ? "https://cliniq-65r8.onrender.com/api"
+  : "http://localhost:8080/api";
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_BASE_URL;
 
 if (!API_BASE_URL) {
   console.log("Backend not accessible.")
@@ -285,25 +288,15 @@ export async function downloadPrescription(prescriptionId: number): Promise<ApiR
 
 // --- AI ANALYSIS ENDPOINTS ---
 
-export interface AnalysisRequest {
-  patient_history: string;
-  prescriptions: string;
-}
-
 export interface AnalysisResponse {
   analysis: string;
+  sources: string[];
 }
 
-export async function analyzePrescriptions(
-  patientHistory: string,
-  prescriptions: string
-): Promise<ApiResponse<AnalysisResponse>> {
+export async function analyzeMyRecords(): Promise<ApiResponse<AnalysisResponse>> {
   return makeRequest<AnalysisResponse>("/ai/analyze", {
     method: "POST",
-    body: JSON.stringify({
-      patient_history: patientHistory,
-      prescriptions: prescriptions,
-    }),
+    body: JSON.stringify({}),
   });
 }
 

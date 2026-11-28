@@ -8,7 +8,7 @@ import {
   QrCode, X, ShieldCheck, RefreshCw, File, Loader2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { generateQRCode, uploadPrescription } from "../../lib/api";
+import { analyzeMyRecords, generateQRCode, uploadPrescription } from "../../lib/api";
 
 // --- WRAPPER COMPONENT ---
 export default function DashboardPage() {
@@ -35,6 +35,9 @@ function PatientDashboardContent() {
   const [showQR, setShowQR] = useState(false);
   const [newMedName, setNewMedName] = useState("");
   const [newMedTime, setNewMedTime] = useState("");
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysis, setAnalysis] = useState<{ text: string; sources: string[] } | null>(null);
 
   // QR Code State
   const [qrLoading, setQrLoading] = useState(false);
@@ -72,6 +75,8 @@ function PatientDashboardContent() {
         return;
       }
       setUploadSuccess(`${file.name} uploaded successfully.`);
+      setAnalysis(null);
+      setAnalysisError(null);
       await refreshRecords();
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Upload failed. Please try again.");
@@ -84,7 +89,29 @@ function PatientDashboardContent() {
     if (!window.confirm("Delete this medical record?")) return;
     setUploadError(null);
     setUploadSuccess(null);
-    if (await deleteRecord(id)) setUploadSuccess("Medical record deleted.");
+    if (await deleteRecord(id)) {
+      setUploadSuccess("Medical record deleted.");
+      setAnalysis(null);
+      setAnalysisError(null);
+    }
+  };
+
+  const handleAnalyzeRecords = async () => {
+    setIsAnalyzing(true);
+    setAnalysisError(null);
+    setAnalysis(null);
+    try {
+      const response = await analyzeMyRecords();
+      if (!response.success || !response.data) {
+        setAnalysisError(response.error || "Unable to analyze your records. Please try again.");
+        return;
+      }
+      setAnalysis({ text: response.data.analysis, sources: response.data.sources || [] });
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : "Unable to analyze your records. Please try again.");
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   // --- LOGIC: ADD REMINDER ---
@@ -439,24 +466,63 @@ function PatientDashboardContent() {
                 <div className="bg-white/20 p-2 rounded-lg"><Sparkles size={20} className="text-yellow-300" /></div>
                 <div>
                   <h2 className="text-lg font-bold">Clinical Timeline</h2>
-                  <p className="text-xs text-purple-100 opacity-80">Uploaded files are stored without clinical interpretation.</p>
+                  <p className="text-xs text-purple-100 opacity-80">Organize information stated in your uploaded source documents.</p>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="min-h-[400px]">
-            <div className="flex items-center mb-6">
+            <div className="flex items-center justify-between gap-3 mb-6">
               <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                 <div className="p-2 bg-blue-100 rounded-lg text-blue-600"><Activity size={20} /></div>
-                Medical Timeline
+                Record Summary
               </h2>
+              <button
+                type="button"
+                onClick={() => void handleAnalyzeRecords()}
+                disabled={isAnalyzing || recordsLoading || records.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isAnalyzing ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                {isAnalyzing ? "Analyzing…" : "Analyze records"}
+              </button>
             </div>
             <div className="p-8 border-2 border-dashed border-slate-300 rounded-2xl text-center bg-white">
-              <div className="bg-slate-100 p-4 rounded-full inline-block mb-3"><Activity className="text-slate-400" /></div>
-              <h3 className="font-bold text-slate-600">No clinical timeline available</h3>
-              <p className="text-sm text-slate-400 mt-1">This dashboard stores source documents. It does not extract or summarize their medical contents.</p>
+              {isAnalyzing ? (
+                <div role="status" className="text-sm text-slate-500">
+                  <Loader2 className="mx-auto mb-3 animate-spin text-indigo-600" size={28} />
+                  Reading your stored records and requesting an AI summary…
+                </div>
+              ) : analysisError ? (
+                <div role="alert" className="text-sm text-red-600">
+                  <AlertTriangle className="mx-auto mb-3" size={28} />
+                  {analysisError}
+                </div>
+              ) : analysis ? (
+                <div className="text-left">
+                  <p className="text-sm leading-6 text-slate-700 whitespace-pre-wrap">{analysis.text}</p>
+                  {analysis.sources.length > 0 && (
+                    <p className="mt-5 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                      Source records: {analysis.sources.join(", ")}
+                    </p>
+                  )}
+                </div>
+              ) : records.length === 0 ? (
+                <div>
+                  <div className="bg-slate-100 p-4 rounded-full inline-block mb-3"><Activity className="text-slate-400" /></div>
+                  <h3 className="font-bold text-slate-600">No records to analyze</h3>
+                  <p className="text-sm text-slate-400 mt-1">Upload a PDF or TXT record to request an AI-generated summary.</p>
+                </div>
+              ) : (
+                <div>
+                  <div className="bg-slate-100 p-4 rounded-full inline-block mb-3"><Activity className="text-slate-400" /></div>
+                  <h3 className="font-bold text-slate-600">Your records are ready</h3>
+                  <p className="text-sm text-slate-400 mt-1">Select “Analyze records” to request a summary based on their contents.</p>
+                </div>
+              )}
             </div>
+            <p className="mt-3 text-xs text-slate-400">Your stored documents are sent to Google Gemini for this request. The generated summary is AI-produced; verify it against the original records and do not use it as medical advice.</p>
           </div>
         </motion.div>
 
