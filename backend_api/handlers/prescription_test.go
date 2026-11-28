@@ -48,3 +48,10 @@ func TestAuthenticatedPatientID(t *testing.T) {
 		})
 	}
 }
+
+func TestPrescriptionUploadDirUsesRelativeUploadsDirectory(t *testing.T) {
+	t.Setenv("PRESCRIPTION_UPLOAD_DIR", "/var/data/uploads")
+	if got := prescriptionUploadDir(); got != "./uploads" {
+		t.Fatalf("prescriptionUploadDir() = %q, want %q", got, "./uploads")
+	}
+}

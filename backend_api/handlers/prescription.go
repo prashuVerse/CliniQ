@@ -33,9 +33,7 @@ type PrescriptionResponse struct {
 }
 
 func prescriptionUploadDir() string {
-	if dir := strings.TrimSpace(os.Getenv("PRESCRIPTION_UPLOAD_DIR")); dir != "" {
-		return filepath.Clean(dir)
-	}
+	// Use the service working directory so local and Render uploads share one path.
 	return UPLOAD_DIR
 }
 

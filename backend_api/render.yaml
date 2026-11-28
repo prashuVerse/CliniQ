@@ -12,11 +12,4 @@ services:
       - key: DATABASE_URL
         scope: run
         value: ${DATABASE_URL}
-      - key: PRESCRIPTION_UPLOAD_DIR
-        scope: run
-        value: /var/data/uploads
-    disk:
-      name: cliniq-prescriptions
-      mountPath: /var/data
-      sizeGB: 1
 
