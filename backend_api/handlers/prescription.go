@@ -54,13 +54,16 @@ func UploadPrescription(c *gin.Context) {
 	if !ok {
 		return
 	}
+	uploadID := uuid.NewString()
 
 	file, err := c.FormFile("file")
 	if err != nil {
+		logPrescriptionUploadFailure(uid, uploadID, "request", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No file provided"})
 		return
 	}
 	if file.Size <= 0 || file.Size > MAX_FILE_SIZE {
+		log.Printf("prescription_upload_failed upload_id=%s patient_id=%d stage=validation reason=file_size_invalid size_bytes=%d", uploadID, uid, file.Size)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "File size must be between 1 byte and 10MB"})
 		return
 	}
@@ -73,18 +76,24 @@ func UploadPrescription(c *gin.Context) {
 	case ".txt":
 		fileType = "txt"
 	default:
+		log.Printf("prescription_upload_failed upload_id=%s patient_id=%d stage=validation reason=unsupported_file_type", uploadID, uid)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Only PDF and TXT files are allowed"})
 		return
 	}
 
-	storedName := uuid.NewString() + ext
+	storedName := uploadID + ext
 	storedPath := ""
 	storageProvider := "local"
 	objectStore, useObjectStore := storage.FromContext(c.Request.Context())
 	if useObjectStore {
+		storageProvider = "s3"
+	}
+	log.Printf("prescription_upload_started upload_id=%s patient_id=%d storage_provider=%s size_bytes=%d", uploadID, uid, storageProvider, file.Size)
+	if useObjectStore {
 		storedPath = filepath.ToSlash(filepath.Join("prescriptions", strconv.FormatUint(uint64(uid), 10), storedName))
 		openedFile, err := file.Open()
 		if err != nil {
+			logPrescriptionUploadFailure(uid, uploadID, "open_upload", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to open uploaded file"})
 			return
 		}
@@ -95,25 +104,25 @@ func UploadPrescription(c *gin.Context) {
 		err = objectStore.Put(c.Request.Context(), storedPath, openedFile, file.Size, contentType)
 		_ = openedFile.Close()
 		if err != nil {
-			log.Printf("Failed to store prescription object for patient %d: %v", uid, err)
+			logPrescriptionUploadFailure(uid, uploadID, "object_store", err)
 			c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to store uploaded file"})
 			return
 		}
-		storageProvider = "s3"
 	} else {
 		dir := prescriptionUploadDir()
 		if err := os.MkdirAll(dir, 0o750); err != nil {
-			log.Printf("Failed to create prescription upload directory: %v", err)
+			logPrescriptionUploadFailure(uid, uploadID, "create_upload_directory", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create upload directory"})
 			return
 		}
 		storedPath = filepath.Join(dir, storedName)
 		if err := c.SaveUploadedFile(file, storedPath); err != nil {
-			log.Printf("Failed to save prescription file: %v", err)
+			logPrescriptionUploadFailure(uid, uploadID, "local_store", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file"})
 			return
 		}
 	}
+	log.Printf("prescription_upload_storage_succeeded upload_id=%s patient_id=%d storage_provider=%s size_bytes=%d", uploadID, uid, storageProvider, file.Size)
 
 	prescription := models.Prescription{
 		UserID:          uid,
@@ -133,10 +142,11 @@ func UploadPrescription(c *gin.Context) {
 		} else {
 			_ = os.Remove(storedPath)
 		}
-		log.Printf("Failed to save prescription record: %v", err)
+		logPrescriptionUploadFailure(uid, uploadID, "database", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save prescription record"})
 		return
 	}
+	log.Printf("prescription_upload_succeeded upload_id=%s patient_id=%d prescription_id=%d storage_provider=%s size_bytes=%d", uploadID, uid, prescription.ID, storageProvider, prescription.FileSize)
 
 	c.JSON(http.StatusCreated, gin.H{
 		"message":         "Prescription uploaded successfully",
@@ -145,6 +155,10 @@ func UploadPrescription(c *gin.Context) {
 		"file_type":       prescription.FileType,
 		"upload_date":     prescription.UploadDate,
 	})
+}
+
+func logPrescriptionUploadFailure(patientID uint, uploadID string, stage string, err error) {
+	log.Printf("prescription_upload_failed upload_id=%s patient_id=%d stage=%s error=%q", uploadID, patientID, stage, err)
 }
 
 func GetPrescriptions(c *gin.Context) {
