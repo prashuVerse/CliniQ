@@ -278,8 +278,16 @@ curl http://localhost:8080/health
 
 | Method | Endpoint | Description | Auth |
 |--------|----------|-------------|------|
-| `POST` | `/api/auth/patient` | Patient login with phone | ❌ |
+| `POST` | `/api/auth/patient/otp` | Request a patient verification code using a registered phone number | ❌ |
+| `POST` | `/api/auth/patient` | Verify the OTP challenge and log in the patient | ❌ |
 | `POST` | `/api/auth/doctor` | Doctor login with credentials | ❌ |
+
+Patient login uses two requests:
+
+1. Request a code with `POST /api/auth/patient/otp` and body `{"phone":"9876543210"}`. The response includes a `challenge_id` and expiration time. In the demo configuration (`OTP_DEBUG_MODE=true`), it also includes `debug_otp`, which the login page prints to the browser console.
+2. Verify the code with `POST /api/auth/patient` and body `{"phone":"9876543210","challenge_id":"<challenge_id>","otp":"<six-digit-code>"}`. A successful response returns the JWT and patient user details.
+
+The demo code is not sent by SMS and does not verify ownership of the phone number. See the [OTP configuration note](#quick-start) before enabling demo mode.
 
 ### 🔲 QR Code & Access
 
