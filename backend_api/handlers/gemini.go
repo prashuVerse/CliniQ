@@ -18,6 +18,7 @@ import (
 
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
+	"github.com/PrasadNaik1310/CliniQ/storage"
 	"github.com/gin-gonic/gin"
 )
 
@@ -94,7 +95,10 @@ func AnalyzePrescriptions(c *gin.Context) {
 		return
 	}
 
-	request, sourceNames, err := buildGeminiRequest(records, prescriptionUploadDir())
+	objectStore, _ := storage.FromContext(c.Request.Context())
+	request, sourceNames, err := buildGeminiRequestWithLoader(records, func(record models.Prescription) ([]byte, error) {
+		return readPrescriptionContents(c.Request.Context(), record, prescriptionUploadDir(), objectStore)
+	})
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if strings.Contains(err.Error(), "exceeds") {
@@ -122,6 +126,16 @@ func AnalyzePrescriptions(c *gin.Context) {
 }
 
 func buildGeminiRequest(records []models.Prescription, uploadDir string) (geminiRequest, []string, error) {
+	return buildGeminiRequestWithLoader(records, func(record models.Prescription) ([]byte, error) {
+		path := filepath.Clean(record.FilePath)
+		if !filepath.IsAbs(path) && filepath.Dir(path) == "." {
+			path = filepath.Join(uploadDir, path)
+		}
+		return os.ReadFile(path)
+	})
+}
+
+func buildGeminiRequestWithLoader(records []models.Prescription, load func(models.Prescription) ([]byte, error)) (geminiRequest, []string, error) {
 	request := geminiRequest{GenerationConfig: geminiGenerationConfig{ResponseMIMEType: "application/json"}}
 	content := struct {
 		Parts []geminiPart `json:"parts"`
@@ -136,11 +150,7 @@ func buildGeminiRequest(records []models.Prescription, uploadDir string) (gemini
 		if name == "." || name == string(filepath.Separator) || name == "" {
 			return geminiRequest{}, nil, fmt.Errorf("a stored record has an invalid filename")
 		}
-		path := filepath.Clean(record.FilePath)
-		if !filepath.IsAbs(path) && filepath.Dir(path) == "." {
-			path = filepath.Join(uploadDir, path)
-		}
-		contents, err := os.ReadFile(path)
+		contents, err := load(record)
 		if err != nil {
 			return geminiRequest{}, nil, fmt.Errorf("could not read stored record %q", name)
 		}

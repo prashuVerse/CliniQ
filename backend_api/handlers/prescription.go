@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
+	"github.com/PrasadNaik1310/CliniQ/storage"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -74,31 +77,62 @@ func UploadPrescription(c *gin.Context) {
 		return
 	}
 
-	dir := prescriptionUploadDir()
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		log.Printf("Failed to create prescription upload directory: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create upload directory"})
-		return
-	}
 	storedName := uuid.NewString() + ext
-	storedPath := filepath.Join(dir, storedName)
-	if err := c.SaveUploadedFile(file, storedPath); err != nil {
-		log.Printf("Failed to save prescription file: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file"})
-		return
+	storedPath := ""
+	storageProvider := "local"
+	objectStore, useObjectStore := storage.FromContext(c.Request.Context())
+	if useObjectStore {
+		storedPath = filepath.ToSlash(filepath.Join("prescriptions", strconv.FormatUint(uint64(uid), 10), storedName))
+		openedFile, err := file.Open()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to open uploaded file"})
+			return
+		}
+		contentType := ALLOWED_TEXT
+		if fileType == "pdf" {
+			contentType = ALLOWED_PDF
+		}
+		err = objectStore.Put(c.Request.Context(), storedPath, openedFile, file.Size, contentType)
+		_ = openedFile.Close()
+		if err != nil {
+			log.Printf("Failed to store prescription object for patient %d: %v", uid, err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to store uploaded file"})
+			return
+		}
+		storageProvider = "s3"
+	} else {
+		dir := prescriptionUploadDir()
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			log.Printf("Failed to create prescription upload directory: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create upload directory"})
+			return
+		}
+		storedPath = filepath.Join(dir, storedName)
+		if err := c.SaveUploadedFile(file, storedPath); err != nil {
+			log.Printf("Failed to save prescription file: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file"})
+			return
+		}
 	}
 
 	prescription := models.Prescription{
-		UserID:      uid,
-		FileName:    filepath.Base(file.Filename),
-		FilePath:    storedPath,
-		FileType:    fileType,
-		FileSize:    file.Size,
-		UploadDate:  time.Now().UTC().Format(time.RFC3339),
-		Description: c.PostForm("description"),
+		UserID:          uid,
+		FileName:        filepath.Base(file.Filename),
+		FilePath:        storedPath,
+		StorageProvider: storageProvider,
+		FileType:        fileType,
+		FileSize:        file.Size,
+		UploadDate:      time.Now().UTC().Format(time.RFC3339),
+		Description:     c.PostForm("description"),
 	}
 	if err := db.DB.Create(&prescription).Error; err != nil {
-		_ = os.Remove(storedPath)
+		if useObjectStore {
+			if cleanupErr := objectStore.Delete(c.Request.Context(), storedPath); cleanupErr != nil {
+				log.Printf("Failed to clean up unreferenced prescription object %s: %v", storedPath, cleanupErr)
+			}
+		} else {
+			_ = os.Remove(storedPath)
+		}
 		log.Printf("Failed to save prescription record: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save prescription record"})
 		return
@@ -149,9 +183,15 @@ func DeletePrescription(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete prescription"})
 		return
 	}
-	if err := os.Remove(prescription.FilePath); err != nil && !os.IsNotExist(err) {
-		// The record is deleted from the database; keep an orphaned file failure
-		// from turning a successful record deletion into an ambiguous response.
+	if prescription.StorageProvider == "s3" {
+		if store, ok := storage.FromContext(c.Request.Context()); ok {
+			if err := store.Delete(c.Request.Context(), prescription.FilePath); err != nil {
+				log.Printf("Failed to remove prescription object %s: %v", prescription.FilePath, err)
+			}
+		} else {
+			log.Printf("Prescription %d uses object storage but no object store is configured", prescription.ID)
+		}
+	} else if err := os.Remove(prescription.FilePath); err != nil && !os.IsNotExist(err) {
 		log.Printf("Failed to remove prescription file %s: %v", prescription.FilePath, err)
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Prescription deleted successfully"})
@@ -174,9 +214,55 @@ func DownloadPrescription(c *gin.Context) {
 	} else if prescription.FileType == "txt" {
 		contentType = ALLOWED_TEXT
 	}
+	contentDisposition := fmt.Sprintf("attachment; filename=%q", filepath.Base(prescription.FileName))
+	if prescription.StorageProvider == "s3" {
+		store, ok := storage.FromContext(c.Request.Context())
+		if !ok {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Object storage is unavailable"})
+			return
+		}
+		object, err := store.Get(c.Request.Context(), prescription.FilePath)
+		if err != nil {
+			log.Printf("Failed to read prescription object %s: %v", prescription.FilePath, err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to retrieve medical record"})
+			return
+		}
+		defer object.Body.Close()
+		if object.ContentType != "" {
+			contentType = object.ContentType
+		}
+		c.DataFromReader(http.StatusOK, object.Size, contentType, object.Body, map[string]string{"Content-Disposition": contentDisposition})
+		return
+	}
 	c.Header("Content-Type", contentType)
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(prescription.FileName)))
+	c.Header("Content-Disposition", contentDisposition)
 	c.File(prescription.FilePath)
+}
+
+func readPrescriptionContents(ctx context.Context, prescription models.Prescription, uploadDir string, objectStore storage.ObjectStore) ([]byte, error) {
+	if prescription.StorageProvider != "s3" {
+		path := filepath.Clean(prescription.FilePath)
+		if !filepath.IsAbs(path) && filepath.Dir(path) == "." {
+			path = filepath.Join(uploadDir, path)
+		}
+		return os.ReadFile(path)
+	}
+	if objectStore == nil {
+		return nil, fmt.Errorf("object storage is unavailable")
+	}
+	object, err := objectStore.Get(ctx, prescription.FilePath)
+	if err != nil {
+		return nil, err
+	}
+	defer object.Body.Close()
+	contents, err := io.ReadAll(io.LimitReader(object.Body, maxGeminiInputBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(contents)) > maxGeminiInputBytes {
+		return nil, fmt.Errorf("record exceeds the 15MB analysis limit")
+	}
+	return contents, nil
 }
 
 func toPrescriptionResponse(prescription models.Prescription) PrescriptionResponse {

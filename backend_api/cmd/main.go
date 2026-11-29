@@ -12,6 +12,8 @@ import (
 	"github.com/PrasadNaik1310/CliniQ/handlers"
 	"github.com/PrasadNaik1310/CliniQ/middleware"
 	"github.com/PrasadNaik1310/CliniQ/seeds"
+	"github.com/PrasadNaik1310/CliniQ/storage"
+	"github.com/PrasadNaik1310/CliniQ/storage/s3store"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 )
@@ -21,6 +23,20 @@ func main() {
 		log.Print(err)
 	} //useful in prod
 	r := gin.Default()
+
+	objectStore, storeErr := s3store.NewFromEnv()
+	if storeErr != nil {
+		log.Fatalf("Failed to initialize object storage: %v", storeErr)
+	}
+	if objectStore == nil {
+		log.Print("Object storage is not configured; existing local upload behavior remains active")
+	} else {
+		log.Print("Object storage client initialized")
+	}
+	r.Use(func(c *gin.Context) {
+		c.Request = c.Request.WithContext(storage.WithObjectStore(c.Request.Context(), objectStore))
+		c.Next()
+	})
 
 	// Apply global middleware
 	r.Use(middleware.ErrorHandler())
@@ -38,8 +54,7 @@ func main() {
 		c.Next()
 	})
 
-	err := db.DbInit()
-	if err != nil {
+	if err := db.DbInit(); err != nil {
 		log.Fatal(err)
 		log.Println("Stopped execution")
 	}

@@ -1,0 +1,28 @@
+SYNTHETIC TEST RECORD — NOT A REAL PATIENT RECORD
+For software testing only. All names, dates, identifiers, and clinical details below are fictional.
+
+Patient: Example Test Patient
+Test identifier: SYNTHETIC-0001
+Date of birth: 1980-04-12
+
+OUTPATIENT VISIT
+Date: 2025-02-14
+Document: Fictional primary care visit note
+
+The fictional patient attended a routine follow-up. The note lists hypertension as a previously documented condition. The patient reported taking the fictional medication Lisinopril 5 mg once daily. No changes to medication were recorded in this note.
+
+The allergy section lists penicillin, with a reported rash. No other allergies are recorded in this sample.
+
+VITALS RECORDED IN THIS FICTIONAL NOTE
+- Blood pressure: 128/82 mmHg
+- Pulse: 72 beats per minute
+- Temperature: 36.8 °C
+
+LABORATORY REPORT
+Date: 2025-02-10
+Document: Fictional basic metabolic panel
+- Sodium: 139 mmol/L
+- Potassium: 4.2 mmol/L
+- Creatinine: 0.9 mg/dL
+
+This synthetic sample is not medical advice and must not be used to guide real care.
