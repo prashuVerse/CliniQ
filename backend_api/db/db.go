@@ -79,6 +79,10 @@ func DbInit() error {
 		log.Print("failed to Automigrate Prescriptions")
 		return err
 	}
+	if err := DB.AutoMigrate(&models.PatientOTPChallenge{}); err != nil {
+		log.Print("failed to Automigrate Patient OTP Challenges")
+		return err
+	}
 	if err := DB.AutoMigrate(&models.TemporaryAccessToken{}); err != nil {
 		log.Print("failed to Automigrate TemporaryAccessTokens")
 		return err

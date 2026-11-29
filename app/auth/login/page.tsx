@@ -7,7 +7,7 @@ import {
   Droplet, Users 
 } from "lucide-react"; 
 import Link from "next/link";
-import { patientLogin, doctorLogin, saveAuthToken, saveUserInfo } from "@/lib/api";
+import { patientLogin, requestPatientOTP, doctorLogin, saveAuthToken, saveUserInfo } from "@/lib/api";
 
 export default function LoginPage() { 
   const router = useRouter(); 
@@ -26,6 +26,7 @@ export default function LoginPage() {
   });
 
   const [otp, setOtp] = useState(""); 
+  const [patientOTPChallengeID, setPatientOTPChallengeID] = useState("");
   const [doctorData, setDoctorData] = useState({ doctorid: "", hospitalid: "", password: "" });
   const [doctorMode, setDoctorMode] = useState<"SIGNIN" | "SIGNUP">("SIGNIN");
   const [isLoading, setIsLoading] = useState(false); 
@@ -52,34 +53,52 @@ export default function LoginPage() {
         }
       }
 
-      // Generate a test OTP
-      const testOTP = Math.floor(1000 + Math.random() * 9000).toString();
-      console.log(` TEST OTP: ${testOTP}`);
-      setPatientStep("OTP");
-    } else {
-      // OTP VERIFICATION STEP
       setIsLoading(true);
       try {
-  
-        const abhaid = patientData.aadhaar || patientData.phone;
-        const response = await patientLogin({ 
-          phone: patientData.phone,
-          aadhaar: patientData.aadhaar, // Will be empty string
-          otp: otp,
-        });
-        
-        if (response.success && response.data) {
-          saveAuthToken(response.data.token);
-          saveUserInfo(response.data.user);
-          router.push("/dashboard");
-        } else {
-          setError(response.error || "Verification failed. Please try again.");
+        const response = await requestPatientOTP(patientData.phone);
+        if (!response.success || !response.data) {
+          setError(response.error || "Unable to create a verification code. Please try again.");
+          return;
         }
-      } catch (err) {
-        setError("An error occurred. Please try again.");
+        setPatientOTPChallengeID(response.data.challenge_id);
+        setOtp("");
+        if (response.data.debug_otp) {
+          console.info(`[CliniQ demo OTP] ${response.data.debug_otp}`);
+        }
+        setPatientStep("OTP");
+      } catch {
+        setError("Unable to create a verification code. Please try again.");
       } finally {
         setIsLoading(false);
       }
+      return;
+    }
+
+    if (!patientOTPChallengeID) {
+      setError("Request a new verification code before continuing.");
+      setPatientStep("DETAILS");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await patientLogin({
+        phone: patientData.phone,
+        challenge_id: patientOTPChallengeID,
+        otp,
+      });
+
+      if (response.success && response.data) {
+        saveAuthToken(response.data.token);
+        saveUserInfo(response.data.user);
+        router.push("/dashboard");
+      } else {
+        setError(response.error || "Verification failed. Please try again.");
+      }
+    } catch {
+      setError("An error occurred. Please try again.");
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -274,15 +293,15 @@ export default function LoginPage() {
                    <div>
                       <h3 className="text-xl font-bold text-slate-800">Enter Verification Code</h3>
                       <p className="text-slate-500 text-sm mt-1">
-                         Sent to +91 ******{patientData.phone.slice(-4)}
+                         Demo code is printed in the browser console for +91 ******{patientData.phone.slice(-4)}
                       </p>
                    </div>
                    
                    <input 
                       type="text" 
                       className="w-40 mx-auto text-center text-3xl font-bold tracking-[0.5em] py-3 border-b-2 border-slate-200 focus:border-blue-600 focus:outline-none bg-transparent transition-all"
-                      placeholder="0000"
-                      maxLength={4}
+                      placeholder="000000"
+                      maxLength={6}
                       value={otp}
                       onChange={(e) => setOtp(e.target.value)}
                       autoFocus
@@ -294,7 +313,7 @@ export default function LoginPage() {
                       <button type="submit" disabled={isLoading} className="w-full py-4 bg-gradient-to-r from-blue-600 to-blue-500 text-white font-bold rounded-xl hover:shadow-lg hover:shadow-blue-500/30 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
                          {isLoading ? <><Loader className="animate-spin" size={18} /> Verifying...</> : "Verify & Login"}
                       </button>
-                      <button type="button" onClick={() => setPatientStep("DETAILS")} className="text-xs text-slate-400 hover:text-blue-600 underline transition-colors">
+                      <button type="button" onClick={() => { setPatientStep("DETAILS"); setPatientOTPChallengeID(""); setOtp(""); }} className="text-xs text-slate-400 hover:text-blue-600 underline transition-colors">
                          Entered wrong details? Go Back
                       </button>
                    </div>

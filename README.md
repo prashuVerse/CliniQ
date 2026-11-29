@@ -86,7 +86,7 @@ Healthcare data is scattered across PDFs, prescriptions, lab reports, and hospit
 
 | Feature | Description |
 |---------|-------------|
-| **📲 Phone-Based Login** | Simple OTP-based authentication using mobile number |
+| **📲 Phone-Based Login** | Demo OTP verification for registered phone numbers; code is shown in the browser console |
 | **📁 Prescription Upload** | Upload and manage prescriptions (PDF, Images, Text) |
 | **🔲 QR Code Generation** | Create time-limited access codes for doctors |
 | **👁️ Access Control** | Choose between BASIC or FULL access levels |
@@ -249,11 +249,14 @@ cat > .env << EOF
 DATABASE_URL=postgres://user:password@localhost:5432/cliniq?sslmode=disable
 JWT_SECRET=your-super-secret-jwt-key-min-32-chars
 GEMINI_API_KEY=your-gemini-api-key
+OTP_DEBUG_MODE=true
 EOF
 
 # Run the server
 go run main.go
 ```
+
+`OTP_DEBUG_MODE=true` enables the resume-demo OTP flow: the backend generates and verifies a short-lived code, then returns it for the browser console to display. This does not verify ownership of the phone number and must not be treated as production phone authentication.
 
 Backend API will be available at **http://localhost:8080**
 

@@ -12,4 +12,7 @@ services:
       - key: DATABASE_URL
         scope: run
         value: ${DATABASE_URL}
+      - key: OTP_DEBUG_MODE
+        scope: run
+        value: "true"
 

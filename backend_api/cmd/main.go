@@ -73,6 +73,7 @@ func main() {
 	{
 		auth := api.Group("/auth")
 		{
+			auth.POST("/patient/otp", handlers.RequestPatientOTP)
 			auth.POST("/patient", handlers.PatientLogin)
 			auth.POST("/doctor", handlers.DoctorLogin)
 		}

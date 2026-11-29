@@ -9,17 +9,24 @@ if (!API_BASE_URL) {
 
 
 export interface PatientCredentials {
-  abhaid?: string;
-  phone?: string;
-  aadhaar?: string;
-  otp?: string;
+  phone: string;
+  challenge_id: string;
+  otp: string;
+}
+
+export interface PatientOTPRequestResponse {
+  message: string;
+  challenge_id: string;
+  expires_at: string;
+  debug_otp?: string;
 }
 
 export interface PatientLoginResponse {
   token: string;
   user: {
-    user_id: string;
-    patientId: string;
+    user_id: number;
+    patient_id: string;
+    phone: string;
   };
 }
 
@@ -159,6 +166,13 @@ export async function patientLogin(credentials: PatientCredentials): Promise<Api
   return makeRequest<PatientLoginResponse>("/auth/patient", {
     method: "POST",
     body: JSON.stringify(credentials),
+  });
+}
+
+export async function requestPatientOTP(phone: string): Promise<ApiResponse<PatientOTPRequestResponse>> {
+  return makeRequest<PatientOTPRequestResponse>("/auth/patient/otp", {
+    method: "POST",
+    body: JSON.stringify({ phone }),
   });
 }
 
