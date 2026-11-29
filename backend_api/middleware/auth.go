@@ -70,6 +70,9 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 		if role == RoleDoctor {
 			c.Set("doctor_id", identity)
+			if hospitalID, ok := claims["hospital_id"].(string); ok {
+				c.Set("hospital_id", hospitalID)
+			}
 		}
 		if v, ok := claims["patient_id"].(string); ok {
 			c.Set("patient_id", v)

@@ -65,9 +65,14 @@ func AcceptRequest(c *gin.Context) {
 	// Create access grant for the doctor
 	accessGrant := models.AcessGrant{
 		AccessId: viewRequest.RequestId,
-		ViewerId: viewRequest.Requesterid,
+		ViewerId: doctorGrantIdentity(viewRequest.DoctorID),
 		OwnerId:  viewRequest.Target_id,
 		Scope:    "medical_records",
+	}
+	if viewRequest.DoctorID == 0 {
+		// Preserve consent requests created before the internal doctor ID was
+		// persisted. Authorization later accepts these only for unique doctor IDs.
+		accessGrant.ViewerId = viewRequest.Requesterid
 	}
 
 	if err := db.DB.Create(&accessGrant).Error; err != nil {

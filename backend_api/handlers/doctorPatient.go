@@ -1,114 +1,232 @@
 package handlers
 
 import (
+	"errors"
 	"log"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
-// GetPatientDataForDoctor retrieves patient data by patient ID for doctor access
+// GetPatientDataForDoctor returns patient profile data only when an active
+// consent or QR access grant authorizes the authenticated doctor.
 func GetPatientDataForDoctor(c *gin.Context) {
-	patientID := c.Param("id")
-
-	if patientID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Patient ID is required"})
+	doctor, ok := authenticatedDoctor(c)
+	if !ok {
 		return
 	}
 
-	log.Printf("Doctor requesting patient data for: %s", patientID)
+	patientID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || patientID == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
+		return
+	}
 
 	var patient models.User
-	if err := db.DB.Where("id = ?", patientID).First(&patient).Error; err != nil {
-		log.Printf("Patient not found: %s", patientID)
-		c.JSON(http.StatusNotFound, gin.H{"error": "Patient not found"})
+	if err := db.DB.First(&patient, uint(patientID)).Error; err != nil {
+		// Use the same response as an unauthorized lookup to avoid confirming
+		// whether an arbitrary patient ID exists.
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
 		return
 	}
 
-	// Return patient data in a structured format
-	patientData := gin.H{
-		"name":              patient.UserName,
-		"id":                patient.ID,
-		"blood_type":        "Unknown",  // Not stored in User model
-		"allergies":         []string{}, // Not stored in User model
-		"conditions":        []string{}, // Not stored in User model
-		"email":             "Unknown",  // Not stored in User model
-		"phone":             patient.Phoneno,
-		"abha_id":           patient.AbhaId,
-		"address":           "Unknown", // Not stored in User model
-		"emergency_contact": "Unknown", // Not stored in User model
-		"patient_id":        patient.PatientId,
-		"aadhar":            patient.Aadhar,
-		"recent_visit":      "Unknown", // This can be fetched from visit history if available
+	scope, authorized, err := doctorPatientGrantScope(doctor, patient, "")
+	if err != nil {
+		log.Printf("Failed to verify doctor access for patient %d: %v", patient.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Unable to retrieve patient data"})
+		return
+	}
+	if !authorized {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    patientData,
+		"data":    patientDataForScope(patient, scope),
 	})
 }
 
-// GetPatientByQRToken retrieves patient data using a scanned QR token
+// GetPatientByQRToken returns data after the QR token has been scanned by this
+// doctor and a matching, unexpired grant exists. Possession of an unscanned QR
+// token alone is not sufficient authorization for this endpoint.
 func GetPatientByQRToken(c *gin.Context) {
+	doctor, ok := authenticatedDoctor(c)
+	if !ok {
+		return
+	}
 	token := c.Query("token")
-
 	if token == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Token is required"})
 		return
 	}
 
-	log.Printf("Doctor scanning QR token: %s", token)
-
 	var accessToken models.TemporaryAccessToken
 	if err := db.DB.Where("token = ?", token).First(&accessToken).Error; err != nil {
-		log.Printf("Invalid QR token: %s", token)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
+		return
+	}
+	if !accessToken.IsUsed || accessToken.DoctorID == nil || *accessToken.DoctorID != doctor.ID || !time.Now().Before(accessToken.ExpiresAt) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
 		return
 	}
 
-	// Verify token is still valid
-	if !accessToken.IsValid() {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Token has expired"})
-		return
-	}
-
-	// Get patient data
 	var patient models.User
-	if err := db.DB.Where("id = ?", accessToken.PatientID).First(&patient).Error; err != nil {
-		log.Printf("Patient not found for token")
-		c.JSON(http.StatusNotFound, gin.H{"error": "Patient not found"})
+	if err := db.DB.First(&patient, accessToken.PatientID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
 		return
 	}
 
-	// Update token to mark as used
-	accessToken.IsUsed = true
-	db.DB.Save(&accessToken)
-
-	patientData := gin.H{
-		"name":              patient.UserName,
-		"id":                patient.ID,
-		"blood_type":        "Unknown",  // Not stored in User model
-		"allergies":         []string{}, // Not stored in User model
-		"conditions":        []string{}, // Not stored in User model
-		"email":             "Unknown",  // Not stored in User model
-		"phone":             patient.Phoneno,
-		"abha_id":           patient.AbhaId,
-		"address":           "Unknown", // Not stored in User model
-		"emergency_contact": "Unknown", // Not stored in User model
-		"patient_id":        patient.PatientId,
-		"aadhar":            patient.Aadhar,
-		"access_level":      accessToken.AccessLevel,
-		"expires_at":        accessToken.ExpiresAt,
+	scope, authorized, err := doctorPatientGrantScope(doctor, patient, accessToken.Token)
+	if err != nil {
+		log.Printf("Failed to verify QR access for patient %d: %v", patient.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Unable to retrieve patient data"})
+		return
+	}
+	if !authorized {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Patient data unavailable"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    patientData,
+		"data":    patientDataForScope(patient, scope),
 		"token_info": gin.H{
-			"access_level":   accessToken.AccessLevel,
+			"access_level":   scope,
 			"remaining_time": accessToken.GetRemainingTime(),
 		},
 	})
+}
+
+// authenticatedDoctor resolves the internal doctor identity from the JWT
+// context and verifies its public identifiers against the matching DB row.
+func authenticatedDoctor(c *gin.Context) (models.Doctor, bool) {
+	doctorID, err := strconv.ParseUint(c.GetString("doctor_id"), 10, 32)
+	doctorIdentifier := c.GetString("doctorid")
+	hospitalID := c.GetString("hospital_id")
+	if err != nil || doctorID == 0 || doctorIdentifier == "" || hospitalID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor identity missing from token"})
+		return models.Doctor{}, false
+	}
+
+	var doctor models.Doctor
+	if err := db.DB.First(&doctor, uint(doctorID)).Error; err != nil || doctor.Doctorid != doctorIdentifier || doctor.HospitalId != hospitalID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor identity invalid"})
+		return models.Doctor{}, false
+	}
+	return doctor, true
+}
+
+// doctorPatientGrantScope accepts only grants linked to a currently accepted
+// consent request or to a QR token scanned by this doctor. GORM's default
+// scope excludes soft-deleted grants (revoked grants). Consent grants created
+// by the existing flow have a zero ExpiresAt, which means no configured expiry;
+// QR grants must always have a future expiry.
+func doctorPatientGrantScope(doctor models.Doctor, patient models.User, requiredQRToken string) (string, bool, error) {
+	doctorID := strconv.FormatUint(uint64(doctor.ID), 10)
+	canonicalDoctorIdentity := doctorGrantIdentity(doctor.ID)
+	patientDBID := strconv.FormatUint(uint64(patient.ID), 10)
+	now := time.Now()
+
+	var grants []models.AcessGrant
+	query := db.DB.Where(
+		"(owner_id = ? OR owner_id = ?) AND (viewer_id = ? OR viewer_id = ? OR viewer_id = ?)",
+		patientDBID, patient.PatientId, canonicalDoctorIdentity, doctorID, doctor.Doctorid,
+	)
+	if requiredQRToken != "" {
+		query = query.Where("access_id = ?", requiredQRToken)
+	}
+	if err := query.Find(&grants).Error; err != nil {
+		return "", false, err
+	}
+
+	for _, grant := range grants {
+		if grant.ViewerId != canonicalDoctorIdentity && grant.ViewerId != doctorID && grant.ViewerId != doctor.Doctorid {
+			continue
+		}
+		if grant.Scope != "BASIC" && grant.Scope != "FULL" && grant.Scope != "medical_records" {
+			continue
+		}
+		if !grant.ExpiresAt.IsZero() && !now.Before(grant.ExpiresAt) {
+			continue
+		}
+
+		var consentErr error = gorm.ErrRecordNotFound
+		switch grant.ViewerId {
+		case canonicalDoctorIdentity:
+			var consent models.ViewRequest
+			consentErr = db.DB.Where(
+				"request_id = ? AND doctor_id = ? AND target_id = ? AND status = ?",
+				grant.AccessId, doctor.ID, patient.PatientId, models.Accepted,
+			).First(&consent).Error
+		case doctor.Doctorid:
+			// Older consent grants used doctorid without the hospital. They are
+			// safe to honor only while that public ID identifies exactly one doctor.
+			var matchingDoctors int64
+			if err := db.DB.Model(&models.Doctor{}).Where("doctorid = ?", doctor.Doctorid).Count(&matchingDoctors).Error; err != nil {
+				return "", false, err
+			}
+			if matchingDoctors != 1 {
+				continue
+			}
+			var consent models.ViewRequest
+			consentErr = db.DB.Where(
+				"request_id = ? AND doctor_id = ? AND requesterid = ? AND target_id = ? AND status = ?",
+				grant.AccessId, 0, doctor.Doctorid, patient.PatientId, models.Accepted,
+			).First(&consent).Error
+		}
+		if consentErr == nil {
+			if requiredQRToken == "" {
+				return grant.Scope, true, nil
+			}
+			continue
+		}
+		if !errors.Is(consentErr, gorm.ErrRecordNotFound) {
+			return "", false, consentErr
+		}
+
+		var qrGrant models.TemporaryAccessToken
+		qrErr := db.DB.Where(
+			"token = ? AND patient_id = ? AND doctor_id = ? AND is_used = ? AND expires_at > ? AND access_level = ?",
+			grant.AccessId, patient.ID, doctor.ID, true, now, grant.Scope,
+		).First(&qrGrant).Error
+		if qrErr == nil {
+			return grant.Scope, true, nil
+		}
+		if !errors.Is(qrErr, gorm.ErrRecordNotFound) {
+			return "", false, qrErr
+		}
+	}
+
+	return "", false, nil
+}
+
+func doctorGrantIdentity(doctorID uint) string {
+	return "doctor:" + strconv.FormatUint(uint64(doctorID), 10)
+}
+
+func patientDataForScope(patient models.User, scope string) gin.H {
+	data := gin.H{
+		"name":              patient.UserName,
+		"id":                patient.ID,
+		"blood_type":        "Unknown", // Not stored in User model
+		"allergies":         []string{},
+		"conditions":        []string{},
+		"email":             "Unknown",
+		"phone":             patient.Phoneno,
+		"abha_id":           patient.AbhaId,
+		"address":           "Unknown",
+		"emergency_contact": "Unknown",
+		"patient_id":        patient.PatientId,
+		"recent_visit":      "Unknown",
+	}
+	if scope == "FULL" || scope == "medical_records" {
+		data["aadhar"] = patient.Aadhar
+	}
+	return data
 }

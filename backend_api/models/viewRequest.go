@@ -18,6 +18,7 @@ type ViewRequest struct {
 	gorm.Model
 	RequestId   string     `json:"requestid"`
 	Requesterid string     `json:"requesterid"`
+	DoctorID    uint       `json:"-" gorm:"index"`
 	Target_id   string     `json:"targetid"`
 	Status      statusType `json:"status"`
 	AcceptedAt  *time.Time `json:"acceptedat"`

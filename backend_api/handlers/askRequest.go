@@ -3,6 +3,7 @@ package handlers
 import (
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/PrasadNaik1310/CliniQ/db"
 	"github.com/PrasadNaik1310/CliniQ/models"
@@ -22,14 +23,18 @@ func AskRequest(c *gin.Context) {
 		return
 	}
 
-	// Verify doctor exists
+	// Resolve the doctor from the internal ID in the authenticated JWT. Keep
+	// the public doctor code out of the authorization identity: it is only
+	// unique together with the hospital ID.
 	var doctor models.Doctor
+	doctorID, err := strconv.ParseUint(c.GetString("doctor_id"), 10, 32)
 	doctorIdentifier := c.GetString("doctorid")
-	if doctorIdentifier == "" {
+	hospitalID := c.GetString("hospital_id")
+	if err != nil || doctorID == 0 || doctorIdentifier == "" || hospitalID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor identity missing from token"})
 		return
 	}
-	if err := db.DB.Where("doctorid = ?", doctorIdentifier).First(&doctor).Error; err != nil {
+	if err := db.DB.First(&doctor, uint(doctorID)).Error; err != nil || doctor.Doctorid != doctorIdentifier || doctor.HospitalId != hospitalID {
 		log.Printf("Doctor not found: %v", err)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Doctor not found"})
 		return
@@ -47,6 +52,7 @@ func AskRequest(c *gin.Context) {
 	viewRequest := models.ViewRequest{
 		RequestId:   uuid.New().String(),
 		Requesterid: doctor.Doctorid,
+		DoctorID:    doctor.ID,
 		Target_id:   req.PatientId,
 		Status:      models.Pending,
 	}
